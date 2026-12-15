@@ -612,13 +612,161 @@ textarea {
   background: #f8f9fb;
 }
 
+/* ---------- presupuestos ---------- */
+
+.estado-borrador {
+  background: #f2f4f7;
+  color: #475467;
+  border-color: #e4e7ec;
+}
+
+.estado-enviado {
+  background: #eff4ff;
+  color: #175cd3;
+  border-color: #d1e0ff;
+}
+
+.estado-aprobado {
+  background: #ecfdf3;
+  color: #067647;
+  border-color: #abefc6;
+}
+
+.estado-rechazado {
+  background: #fef3f2;
+  color: #b42318;
+  border-color: #fda29b;
+}
+
+.estado-vencido {
+  background: #fffaeb;
+  color: #b54708;
+  border-color: #fedf89;
+}
+
+.tarjeta-alta {
+  margin-bottom: 14px;
+}
+
+.fila-alta-presupuesto {
+  grid-template-columns: minmax(0, 1fr) auto;
+  margin-bottom: 0;
+}
+
+.grid-presupuestos {
+  display: grid;
+  grid-template-columns: 340px minmax(0, 1fr);
+  gap: 14px;
+  align-items: start;
+}
+
+.filtro-presupuestos {
+  margin-bottom: 10px;
+}
+
+.tabla-items-scroll {
+  overflow-x: auto;
+}
+
+.tabla-items {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13.5px;
+  margin-bottom: 12px;
+}
+
+.tabla-items th {
+  text-align: left;
+  padding: 0 8px 6px;
+  border-bottom: 1px solid var(--borde-fuerte);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.6px;
+  text-transform: uppercase;
+  color: var(--texto-suave);
+}
+
+.tabla-items td {
+  padding: 8px;
+  border-bottom: 1px solid var(--borde);
+  vertical-align: top;
+}
+
+.tabla-items .num {
+  text-align: right;
+  white-space: nowrap;
+}
+
+.tabla-items tbody tr.activo {
+  background: #fff7ed;
+}
+
+.tabla-items tfoot td {
+  padding-top: 8px;
+  border-bottom: 0;
+  color: var(--texto-suave);
+}
+
+.tabla-items tfoot tr.total td {
+  font-size: 14.5px;
+  font-weight: 700;
+  color: var(--texto);
+}
+
+.tabla-items .vacio {
+  padding: 14px 8px;
+}
+
+.acciones-fila {
+  text-align: right;
+  white-space: nowrap;
+}
+
+.btn-mini {
+  padding: 3px 8px;
+  margin-left: 4px;
+  border-radius: 6px;
+  font-size: 12px;
+}
+
+.fila-item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 16px;
+}
+
+.fila-item select {
+  flex: 0 0 128px;
+}
+
+.fila-item input {
+  flex: 1 1 150px;
+}
+
+.fila-item .chico {
+  flex: 0 0 70px;
+  text-align: right;
+}
+
+.fila-item .precio {
+  flex: 0 0 132px;
+  text-align: right;
+}
+
+.fila-item .btn {
+  flex: 0 0 auto;
+}
+
 @media (max-width: 900px) {
   .fila-alta-orden,
   .fila-filtros {
     grid-template-columns: 1fr;
   }
 
-  .grid-2 {
+  .grid-2,
+  .grid-presupuestos {
     grid-template-columns: 1fr;
   }
 

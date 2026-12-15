@@ -51,6 +51,31 @@ export type Orden = {
   reparaciones: number;
 };
 
+export type Presupuesto = {
+  id: number;
+  orden_id: number;
+  numero: string;
+  patente: string;
+  vehiculo: string;
+  cliente: string;
+  estado: string;
+  validez_hasta: string | null;
+  notas: string | null;
+  creado_en: string;
+  items: number;
+  total_centavos: number;
+};
+
+export type PresupuestoItem = {
+  id: number;
+  presupuesto_id: number;
+  tipo: string;
+  descripcion: string;
+  cantidad: number;
+  precio_unitario_centavos: number;
+  subtotal_centavos: number;
+};
+
 /**
  * Los commands devuelven `Result<_, String>`, así que el error llega como string
  * plano. Normalizarlo en un solo lugar evita `String(e)` regado por las secciones.
@@ -175,4 +200,55 @@ export const api = {
     invoke<Orden>("orden_cambiar_estado", { id, estado }),
 
   ordenEliminar: (id: number) => invoke<void>("orden_eliminar", { id }),
+
+  // ---------- presupuestos ----------
+  presupuestoListar: (estado: string | null) =>
+    invoke<Presupuesto[]>("presupuesto_listar", { estado }),
+
+  presupuestoCrear: (ordenId: number, validezHasta: string | null, notas: string | null) =>
+    invoke<Presupuesto>("presupuesto_crear", { ordenId, validezHasta, notas }),
+
+  presupuestoActualizar: (id: number, validezHasta: string | null, notas: string | null) =>
+    invoke<Presupuesto>("presupuesto_actualizar", { id, validezHasta, notas }),
+
+  presupuestoCambiarEstado: (id: number, estado: string) =>
+    invoke<Presupuesto>("presupuesto_cambiar_estado", { id, estado }),
+
+  presupuestoEliminar: (id: number) => invoke<void>("presupuesto_eliminar", { id }),
+
+  presupuestoItemListar: (presupuestoId: number) =>
+    invoke<PresupuestoItem[]>("presupuesto_item_listar", { presupuestoId }),
+
+  presupuestoItemAgregar: (
+    presupuestoId: number,
+    tipo: string,
+    descripcion: string,
+    cantidad: number,
+    precioUnitarioCentavos: number,
+  ) =>
+    invoke<PresupuestoItem>("presupuesto_item_agregar", {
+      presupuestoId,
+      tipo,
+      descripcion,
+      cantidad,
+      precioUnitarioCentavos,
+    }),
+
+  presupuestoItemActualizar: (
+    id: number,
+    tipo: string,
+    descripcion: string,
+    cantidad: number,
+    precioUnitarioCentavos: number,
+  ) =>
+    invoke<PresupuestoItem>("presupuesto_item_actualizar", {
+      id,
+      tipo,
+      descripcion,
+      cantidad,
+      precioUnitarioCentavos,
+    }),
+
+  presupuestoItemEliminar: (id: number) =>
+    invoke<void>("presupuesto_item_eliminar", { id }),
 };

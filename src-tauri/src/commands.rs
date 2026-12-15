@@ -1,7 +1,7 @@
 use sqlx::SqlitePool;
 
 use crate::DbState;
-use crate::models::{Cliente, Orden, Vehiculo};
+use crate::models::{Cliente, Orden, Presupuesto, PresupuestoItem, Vehiculo};
 
 const MAX_NOMBRE: usize = 120;
 const MAX_TELEFONO: usize = 40;
@@ -889,6 +889,367 @@ pub async fn eliminar_orden(pool: &SqlitePool, id: i64) -> Result<(), String> {
     Ok(())
 }
 
+// ---------- presupuestos ----------
+
+const ESTADOS_PRESUPUESTO: [&str; 5] = ["borrador", "enviado", "aprobado", "rechazado", "vencido"];
+
+const TIPOS_ITEM: [&str; 2] = ["repuesto", "mano_obra"];
+
+const MAX_DESCRIPCION_ITEM: usize = 200;
+const MAX_CANTIDAD: f64 = 100_000.0;
+/// Tope de cordura: mil millones de pesos por unidad.
+const MAX_PRECIO_CENTAVOS: i64 = 100_000_000_000;
+
+/// Transiciones del presupuesto. `aprobado` es terminal: es lo que se cobra.
+const TRANSICIONES_PRESUPUESTO: [(&str, &[&str]); 5] = [
+    ("borrador", &["enviado"]),
+    ("enviado", &["aprobado", "rechazado", "vencido"]),
+    ("aprobado", &[]),
+    // Rechazado o vencido se rehacen: vuelven a borrador para corregir los ítems.
+    ("rechazado", &["borrador"]),
+    ("vencido", &["borrador"]),
+];
+
+const PRESUPUESTO_SQL: &str = "
+    SELECT p.id, p.orden_id, o.numero, v.patente,
+           v.marca || ' ' || v.modelo AS vehiculo,
+           c.nombre AS cliente,
+           p.estado, p.validez_hasta, p.notas,
+           date(p.creado_en, 'localtime') AS creado_en,
+           (SELECT COUNT(*) FROM presupuesto_items i WHERE i.presupuesto_id = p.id) AS items,
+           COALESCE((SELECT CAST(ROUND(SUM(i.cantidad * i.precio_unitario_centavos)) AS INTEGER)
+                       FROM presupuesto_items i WHERE i.presupuesto_id = p.id), 0) AS total_centavos
+    FROM presupuestos p
+    JOIN ordenes o ON o.id = p.orden_id
+    JOIN vehiculos v ON v.id = o.vehiculo_id
+    JOIN clientes c ON c.id = o.cliente_id";
+
+const ITEM_SQL: &str = "
+    SELECT id, presupuesto_id, tipo, descripcion, cantidad, precio_unitario_centavos,
+           CAST(ROUND(cantidad * precio_unitario_centavos) AS INTEGER) AS subtotal_centavos
+    FROM presupuesto_items";
+
+fn transiciones_presupuesto(estado: &str) -> &'static [&'static str] {
+    TRANSICIONES_PRESUPUESTO
+        .iter()
+        .find(|(e, _)| *e == estado)
+        .map(|(_, t)| *t)
+        .unwrap_or(&[])
+}
+
+fn validar_item(
+    tipo: &str,
+    descripcion: &str,
+    cantidad: f64,
+    precio_unitario_centavos: i64,
+) -> Result<(), String> {
+    if !TIPOS_ITEM.contains(&tipo) {
+        return Err(format!("Tipo de ítem desconocido: \"{tipo}\"."));
+    }
+    if descripcion.trim().is_empty() {
+        return Err("La descripción del ítem es obligatoria.".into());
+    }
+    if descripcion.trim().chars().count() > MAX_DESCRIPCION_ITEM {
+        return Err(format!(
+            "La descripción no puede superar los {MAX_DESCRIPCION_ITEM} caracteres."
+        ));
+    }
+    if !cantidad.is_finite() || cantidad <= 0.0 {
+        return Err("La cantidad tiene que ser mayor a cero.".into());
+    }
+    if cantidad > MAX_CANTIDAD {
+        return Err(format!("La cantidad no puede superar {MAX_CANTIDAD}."));
+    }
+    if precio_unitario_centavos < 0 {
+        return Err("El precio no puede ser negativo.".into());
+    }
+    if precio_unitario_centavos > MAX_PRECIO_CENTAVOS {
+        return Err("El precio es demasiado alto.".into());
+    }
+    Ok(())
+}
+
+async fn obtener_presupuesto(pool: &SqlitePool, id: i64) -> Result<Presupuesto, String> {
+    sqlx::query_as::<_, Presupuesto>(&format!("{PRESUPUESTO_SQL} WHERE p.id = ?"))
+        .bind(id)
+        .fetch_optional(pool)
+        .await
+        .map_err(err)?
+        .ok_or_else(|| "Presupuesto no encontrado.".into())
+}
+
+async fn estado_presupuesto(pool: &SqlitePool, id: i64) -> Result<String, String> {
+    sqlx::query_scalar("SELECT estado FROM presupuestos WHERE id = ?")
+        .bind(id)
+        .fetch_optional(pool)
+        .await
+        .map_err(err)?
+        .ok_or_else(|| "Presupuesto no encontrado.".to_string())
+}
+
+/// Los ítems y la ficha solo se tocan en borrador. Enviado o aprobado es un
+/// documento que ya salió del taller: se corrige reabriéndolo, no editándolo.
+async fn exigir_borrador(pool: &SqlitePool, id: i64, accion: &str) -> Result<(), String> {
+    let estado = estado_presupuesto(pool, id).await?;
+    if estado != "borrador" {
+        return Err(format!(
+            "Solo se puede {accion} un presupuesto en estado \"borrador\"; \
+             este está en \"{estado}\"."
+        ));
+    }
+    Ok(())
+}
+
+pub async fn listar_presupuestos(
+    pool: &SqlitePool,
+    estado: Option<&str>,
+) -> Result<Vec<Presupuesto>, String> {
+    let estado = estado.map(str::trim).filter(|s| !s.is_empty());
+    if let Some(e) = estado
+        && !ESTADOS_PRESUPUESTO.contains(&e)
+    {
+        return Err(format!("Estado desconocido: \"{e}\"."));
+    }
+
+    sqlx::query_as::<_, Presupuesto>(&format!(
+        "{PRESUPUESTO_SQL}
+         WHERE (?1 IS NULL OR p.estado = ?1)
+         ORDER BY p.id DESC"
+    ))
+    .bind(estado)
+    .fetch_all(pool)
+    .await
+    .map_err(err)
+}
+
+pub async fn crear_presupuesto(
+    pool: &SqlitePool,
+    orden_id: i64,
+    validez_hasta: Option<&str>,
+    notas: Option<&str>,
+) -> Result<Presupuesto, String> {
+    validar_largo_opcional(notas, "Las notas", MAX_TEXTO_ORDEN)?;
+    if let Some(f) = validez_hasta.map(str::trim).filter(|s| !s.is_empty()) {
+        validar_fecha(f)?;
+    }
+
+    let estado_orden: Option<String> =
+        sqlx::query_scalar("SELECT estado FROM ordenes WHERE id = ?")
+            .bind(orden_id)
+            .fetch_optional(pool)
+            .await
+            .map_err(err)?;
+    let Some(estado_orden) = estado_orden else {
+        return Err("Elegí una orden de trabajo válida.".into());
+    };
+    if matches!(estado_orden.as_str(), "entregado" | "cancelado") {
+        return Err(format!(
+            "No se puede presupuestar una orden en estado \"{estado_orden}\": \
+             abrí una orden nueva."
+        ));
+    }
+
+    let res =
+        sqlx::query("INSERT INTO presupuestos (orden_id, validez_hasta, notas) VALUES (?, ?, ?)")
+            .bind(orden_id)
+            .bind(normalizar_contacto(validez_hasta))
+            .bind(normalizar_contacto(notas))
+            .execute(pool)
+            .await
+            .map_err(err)?;
+
+    obtener_presupuesto(pool, res.last_insert_rowid()).await
+}
+
+pub async fn actualizar_presupuesto(
+    pool: &SqlitePool,
+    id: i64,
+    validez_hasta: Option<&str>,
+    notas: Option<&str>,
+) -> Result<Presupuesto, String> {
+    validar_largo_opcional(notas, "Las notas", MAX_TEXTO_ORDEN)?;
+    if let Some(f) = validez_hasta.map(str::trim).filter(|s| !s.is_empty()) {
+        validar_fecha(f)?;
+    }
+    exigir_borrador(pool, id, "editar").await?;
+
+    sqlx::query(
+        "UPDATE presupuestos
+            SET validez_hasta = ?, notas = ?, actualizado_en = datetime('now')
+          WHERE id = ?",
+    )
+    .bind(normalizar_contacto(validez_hasta))
+    .bind(normalizar_contacto(notas))
+    .bind(id)
+    .execute(pool)
+    .await
+    .map_err(err)?;
+
+    obtener_presupuesto(pool, id).await
+}
+
+pub async fn cambiar_estado_presupuesto(
+    pool: &SqlitePool,
+    id: i64,
+    nuevo: &str,
+) -> Result<Presupuesto, String> {
+    if !ESTADOS_PRESUPUESTO.contains(&nuevo) {
+        return Err(format!("Estado desconocido: \"{nuevo}\"."));
+    }
+
+    let actual = estado_presupuesto(pool, id).await?;
+    if actual == nuevo {
+        return Err(format!("El presupuesto ya está en estado \"{nuevo}\"."));
+    }
+    if !transiciones_presupuesto(&actual).contains(&nuevo) {
+        return Err(format!(
+            "No se puede pasar de \"{actual}\" a \"{nuevo}\" directamente."
+        ));
+    }
+    if nuevo == "enviado" {
+        let items: i64 =
+            sqlx::query_scalar("SELECT COUNT(*) FROM presupuesto_items WHERE presupuesto_id = ?")
+                .bind(id)
+                .fetch_one(pool)
+                .await
+                .map_err(err)?;
+        if items == 0 {
+            return Err("Agregá al menos un ítem antes de enviar el presupuesto.".into());
+        }
+    }
+
+    sqlx::query(
+        "UPDATE presupuestos SET estado = ?, actualizado_en = datetime('now') WHERE id = ?",
+    )
+    .bind(nuevo)
+    .bind(id)
+    .execute(pool)
+    .await
+    .map_err(err)?;
+
+    obtener_presupuesto(pool, id).await
+}
+
+pub async fn eliminar_presupuesto(pool: &SqlitePool, id: i64) -> Result<(), String> {
+    exigir_borrador(pool, id, "eliminar").await?;
+
+    // Los ítems se van en cascada (FK con ON DELETE CASCADE).
+    sqlx::query("DELETE FROM presupuestos WHERE id = ?")
+        .bind(id)
+        .execute(pool)
+        .await
+        .map_err(err)?;
+
+    Ok(())
+}
+
+async fn obtener_item(pool: &SqlitePool, id: i64) -> Result<PresupuestoItem, String> {
+    sqlx::query_as::<_, PresupuestoItem>(&format!("{ITEM_SQL} WHERE id = ?"))
+        .bind(id)
+        .fetch_optional(pool)
+        .await
+        .map_err(err)?
+        .ok_or_else(|| "Ítem del presupuesto no encontrado.".into())
+}
+
+pub async fn listar_items(
+    pool: &SqlitePool,
+    presupuesto_id: i64,
+) -> Result<Vec<PresupuestoItem>, String> {
+    estado_presupuesto(pool, presupuesto_id).await?;
+
+    sqlx::query_as::<_, PresupuestoItem>(&format!(
+        "{ITEM_SQL} WHERE presupuesto_id = ? ORDER BY id"
+    ))
+    .bind(presupuesto_id)
+    .fetch_all(pool)
+    .await
+    .map_err(err)
+}
+
+pub async fn agregar_item(
+    pool: &SqlitePool,
+    presupuesto_id: i64,
+    tipo: &str,
+    descripcion: &str,
+    cantidad: f64,
+    precio_unitario_centavos: i64,
+) -> Result<PresupuestoItem, String> {
+    validar_item(tipo, descripcion, cantidad, precio_unitario_centavos)?;
+    exigir_borrador(pool, presupuesto_id, "modificar").await?;
+
+    let res = sqlx::query(
+        "INSERT INTO presupuesto_items
+             (presupuesto_id, tipo, descripcion, cantidad, precio_unitario_centavos)
+         VALUES (?, ?, ?, ?, ?)",
+    )
+    .bind(presupuesto_id)
+    .bind(tipo)
+    .bind(descripcion.trim())
+    .bind(cantidad)
+    .bind(precio_unitario_centavos)
+    .execute(pool)
+    .await
+    .map_err(err)?;
+
+    obtener_item(pool, res.last_insert_rowid()).await
+}
+
+pub async fn actualizar_item(
+    pool: &SqlitePool,
+    id: i64,
+    tipo: &str,
+    descripcion: &str,
+    cantidad: f64,
+    precio_unitario_centavos: i64,
+) -> Result<PresupuestoItem, String> {
+    validar_item(tipo, descripcion, cantidad, precio_unitario_centavos)?;
+
+    let presupuesto_id: i64 =
+        sqlx::query_scalar("SELECT presupuesto_id FROM presupuesto_items WHERE id = ?")
+            .bind(id)
+            .fetch_optional(pool)
+            .await
+            .map_err(err)?
+            .ok_or_else(|| "Ítem del presupuesto no encontrado.".to_string())?;
+    exigir_borrador(pool, presupuesto_id, "modificar").await?;
+
+    sqlx::query(
+        "UPDATE presupuesto_items
+            SET tipo = ?, descripcion = ?, cantidad = ?, precio_unitario_centavos = ?
+          WHERE id = ?",
+    )
+    .bind(tipo)
+    .bind(descripcion.trim())
+    .bind(cantidad)
+    .bind(precio_unitario_centavos)
+    .bind(id)
+    .execute(pool)
+    .await
+    .map_err(err)?;
+
+    obtener_item(pool, id).await
+}
+
+pub async fn eliminar_item(pool: &SqlitePool, id: i64) -> Result<(), String> {
+    let presupuesto_id: i64 =
+        sqlx::query_scalar("SELECT presupuesto_id FROM presupuesto_items WHERE id = ?")
+            .bind(id)
+            .fetch_optional(pool)
+            .await
+            .map_err(err)?
+            .ok_or_else(|| "Ítem del presupuesto no encontrado.".to_string())?;
+    exigir_borrador(pool, presupuesto_id, "modificar").await?;
+
+    sqlx::query("DELETE FROM presupuesto_items WHERE id = ?")
+        .bind(id)
+        .execute(pool)
+        .await
+        .map_err(err)?;
+
+    Ok(())
+}
+
 // ---------- wrappers de Tauri ----------
 // Los argumentos llegan en camelCase desde JS; los structs salen en snake_case.
 
@@ -1075,6 +1436,110 @@ pub async fn orden_cambiar_estado(
 #[tauri::command]
 pub async fn orden_eliminar(state: tauri::State<'_, DbState>, id: i64) -> Result<(), String> {
     eliminar_orden(&state.pool, id).await
+}
+
+#[tauri::command]
+pub async fn presupuesto_listar(
+    state: tauri::State<'_, DbState>,
+    estado: Option<String>,
+) -> Result<Vec<Presupuesto>, String> {
+    listar_presupuestos(&state.pool, estado.as_deref()).await
+}
+
+#[tauri::command]
+pub async fn presupuesto_crear(
+    state: tauri::State<'_, DbState>,
+    orden_id: i64,
+    validez_hasta: Option<String>,
+    notas: Option<String>,
+) -> Result<Presupuesto, String> {
+    crear_presupuesto(
+        &state.pool,
+        orden_id,
+        validez_hasta.as_deref(),
+        notas.as_deref(),
+    )
+    .await
+}
+
+#[tauri::command]
+pub async fn presupuesto_actualizar(
+    state: tauri::State<'_, DbState>,
+    id: i64,
+    validez_hasta: Option<String>,
+    notas: Option<String>,
+) -> Result<Presupuesto, String> {
+    actualizar_presupuesto(&state.pool, id, validez_hasta.as_deref(), notas.as_deref()).await
+}
+
+#[tauri::command]
+pub async fn presupuesto_cambiar_estado(
+    state: tauri::State<'_, DbState>,
+    id: i64,
+    estado: String,
+) -> Result<Presupuesto, String> {
+    cambiar_estado_presupuesto(&state.pool, id, &estado).await
+}
+
+#[tauri::command]
+pub async fn presupuesto_eliminar(state: tauri::State<'_, DbState>, id: i64) -> Result<(), String> {
+    eliminar_presupuesto(&state.pool, id).await
+}
+
+#[tauri::command]
+pub async fn presupuesto_item_listar(
+    state: tauri::State<'_, DbState>,
+    presupuesto_id: i64,
+) -> Result<Vec<PresupuestoItem>, String> {
+    listar_items(&state.pool, presupuesto_id).await
+}
+
+#[tauri::command]
+pub async fn presupuesto_item_agregar(
+    state: tauri::State<'_, DbState>,
+    presupuesto_id: i64,
+    tipo: String,
+    descripcion: String,
+    cantidad: f64,
+    precio_unitario_centavos: i64,
+) -> Result<PresupuestoItem, String> {
+    agregar_item(
+        &state.pool,
+        presupuesto_id,
+        &tipo,
+        &descripcion,
+        cantidad,
+        precio_unitario_centavos,
+    )
+    .await
+}
+
+#[tauri::command]
+pub async fn presupuesto_item_actualizar(
+    state: tauri::State<'_, DbState>,
+    id: i64,
+    tipo: String,
+    descripcion: String,
+    cantidad: f64,
+    precio_unitario_centavos: i64,
+) -> Result<PresupuestoItem, String> {
+    actualizar_item(
+        &state.pool,
+        id,
+        &tipo,
+        &descripcion,
+        cantidad,
+        precio_unitario_centavos,
+    )
+    .await
+}
+
+#[tauri::command]
+pub async fn presupuesto_item_eliminar(
+    state: tauri::State<'_, DbState>,
+    id: i64,
+) -> Result<(), String> {
+    eliminar_item(&state.pool, id).await
 }
 
 #[cfg(test)]
@@ -1534,5 +1999,266 @@ mod tests {
         let resultado = listar_ordenes(&pool, Some("reparando"), None).await;
 
         assert!(resultado.is_err());
+    }
+
+    // ---------- presupuestos ----------
+
+    /// Orden abierta + presupuesto en borrador, listos para cargar ítems.
+    async fn presupuesto_de_prueba(pool: &SqlitePool) -> i64 {
+        let (_cliente, vehiculo) = conjunto_de_prueba(pool).await;
+        let orden = crear_orden(pool, vehiculo, 45_000, Some("Frenos"), None, None)
+            .await
+            .unwrap();
+        crear_presupuesto(pool, orden.id, None, None)
+            .await
+            .unwrap()
+            .id
+    }
+
+    #[tokio::test]
+    async fn un_presupuesto_nuevo_nace_en_borrador_y_vacio() {
+        let pool = pool_interno().await;
+        let (_cliente, vehiculo) = conjunto_de_prueba(&pool).await;
+        let orden = crear_orden(&pool, vehiculo, 45_000, None, None, None)
+            .await
+            .unwrap();
+
+        let presupuesto = crear_presupuesto(&pool, orden.id, None, None)
+            .await
+            .unwrap();
+
+        assert_eq!(presupuesto.estado, "borrador");
+        assert_eq!(presupuesto.numero, orden.numero);
+        assert_eq!(presupuesto.patente, "AB123CD");
+        assert_eq!(presupuesto.items, 0);
+        assert_eq!(presupuesto.total_centavos, 0);
+    }
+
+    #[tokio::test]
+    async fn no_se_puede_presupuestar_una_orden_entregada() {
+        let pool = pool_interno().await;
+        let (_cliente, vehiculo) = conjunto_de_prueba(&pool).await;
+        let orden = crear_orden(&pool, vehiculo, 45_000, None, None, None)
+            .await
+            .unwrap();
+        for estado in ["en_reparacion", "terminado", "entregado"] {
+            cambiar_estado_orden(&pool, orden.id, estado).await.unwrap();
+        }
+
+        let resultado = crear_presupuesto(&pool, orden.id, None, None).await;
+
+        assert!(resultado.is_err());
+        assert!(resultado.unwrap_err().contains("entregado"));
+    }
+
+    #[tokio::test]
+    async fn el_total_suma_repuestos_y_mano_de_obra() {
+        let pool = pool_interno().await;
+        let presupuesto = presupuesto_de_prueba(&pool).await;
+
+        agregar_item(
+            &pool,
+            presupuesto,
+            "repuesto",
+            "Pastillas de freno",
+            1.0,
+            850_000,
+        )
+        .await
+        .unwrap();
+        // 1,5 horas a 12.000: el subtotal se redondea a centavos.
+        agregar_item(
+            &pool,
+            presupuesto,
+            "mano_obra",
+            "Cambio de pastillas",
+            1.5,
+            1_200_000,
+        )
+        .await
+        .unwrap();
+
+        let actualizado = obtener_presupuesto(&pool, presupuesto).await.unwrap();
+        assert_eq!(actualizado.items, 2);
+        assert_eq!(actualizado.total_centavos, 2_650_000);
+    }
+
+    #[tokio::test]
+    async fn editar_un_item_recalcula_el_total() {
+        let pool = pool_interno().await;
+        let presupuesto = presupuesto_de_prueba(&pool).await;
+        let item = agregar_item(&pool, presupuesto, "repuesto", "Filtro", 1.0, 500_000)
+            .await
+            .unwrap();
+
+        let editado = actualizar_item(&pool, item.id, "repuesto", "Filtro de aceite", 2.0, 500_000)
+            .await
+            .unwrap();
+
+        assert_eq!(editado.subtotal_centavos, 1_000_000);
+        let actualizado = obtener_presupuesto(&pool, presupuesto).await.unwrap();
+        assert_eq!(actualizado.total_centavos, 1_000_000);
+    }
+
+    #[tokio::test]
+    async fn una_cantidad_cero_es_rechazada() {
+        let pool = pool_interno().await;
+        let presupuesto = presupuesto_de_prueba(&pool).await;
+
+        let resultado = agregar_item(&pool, presupuesto, "mano_obra", "Algo", 0.0, 100_000).await;
+
+        assert!(resultado.is_err());
+        assert!(resultado.unwrap_err().contains("mayor a cero"));
+    }
+
+    #[tokio::test]
+    async fn un_tipo_de_item_inventado_es_rechazado() {
+        let pool = pool_interno().await;
+        let presupuesto = presupuesto_de_prueba(&pool).await;
+
+        let resultado = agregar_item(&pool, presupuesto, "flete", "Traslado", 1.0, 100_000).await;
+
+        assert!(resultado.is_err());
+        assert!(resultado.unwrap_err().contains("desconocido"));
+    }
+
+    #[tokio::test]
+    async fn no_se_puede_enviar_un_presupuesto_sin_items() {
+        let pool = pool_interno().await;
+        let presupuesto = presupuesto_de_prueba(&pool).await;
+
+        let resultado = cambiar_estado_presupuesto(&pool, presupuesto, "enviado").await;
+
+        assert!(resultado.is_err());
+        assert!(resultado.unwrap_err().contains("al menos un ítem"));
+    }
+
+    #[tokio::test]
+    async fn un_presupuesto_enviado_ya_no_se_edita() {
+        let pool = pool_interno().await;
+        let presupuesto = presupuesto_de_prueba(&pool).await;
+        agregar_item(&pool, presupuesto, "repuesto", "Bomba", 1.0, 900_000)
+            .await
+            .unwrap();
+        cambiar_estado_presupuesto(&pool, presupuesto, "enviado")
+            .await
+            .unwrap();
+
+        let item = agregar_item(&pool, presupuesto, "repuesto", "Manguera", 1.0, 100_000).await;
+        let ficha = actualizar_presupuesto(&pool, presupuesto, Some("2026-12-31"), None).await;
+
+        assert!(item.is_err());
+        assert!(item.unwrap_err().contains("borrador"));
+        assert!(ficha.is_err());
+    }
+
+    #[tokio::test]
+    async fn un_presupuesto_aprobado_es_terminal() {
+        let pool = pool_interno().await;
+        let presupuesto = presupuesto_de_prueba(&pool).await;
+        agregar_item(&pool, presupuesto, "repuesto", "Bomba", 1.0, 900_000)
+            .await
+            .unwrap();
+        for estado in ["enviado", "aprobado"] {
+            cambiar_estado_presupuesto(&pool, presupuesto, estado)
+                .await
+                .unwrap();
+        }
+
+        let resultado = cambiar_estado_presupuesto(&pool, presupuesto, "rechazado").await;
+
+        assert!(resultado.is_err());
+    }
+
+    #[tokio::test]
+    async fn un_presupuesto_rechazado_vuelve_a_borrador() {
+        let pool = pool_interno().await;
+        let presupuesto = presupuesto_de_prueba(&pool).await;
+        agregar_item(&pool, presupuesto, "repuesto", "Bomba", 1.0, 900_000)
+            .await
+            .unwrap();
+        for estado in ["enviado", "rechazado"] {
+            cambiar_estado_presupuesto(&pool, presupuesto, estado)
+                .await
+                .unwrap();
+        }
+
+        let rehecho = cambiar_estado_presupuesto(&pool, presupuesto, "borrador")
+            .await
+            .unwrap();
+
+        assert_eq!(rehecho.estado, "borrador");
+        // Y vuelve a aceptar ítems.
+        agregar_item(&pool, presupuesto, "repuesto", "Manguera", 1.0, 100_000)
+            .await
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn eliminar_el_presupuesto_se_lleva_sus_items() {
+        let pool = pool_interno().await;
+        let presupuesto = presupuesto_de_prueba(&pool).await;
+        agregar_item(&pool, presupuesto, "repuesto", "Bomba", 1.0, 900_000)
+            .await
+            .unwrap();
+
+        eliminar_presupuesto(&pool, presupuesto).await.unwrap();
+
+        let items: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM presupuesto_items")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(items, 0);
+        assert!(listar_presupuestos(&pool, None).await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn no_se_puede_eliminar_un_presupuesto_enviado() {
+        let pool = pool_interno().await;
+        let presupuesto = presupuesto_de_prueba(&pool).await;
+        agregar_item(&pool, presupuesto, "repuesto", "Bomba", 1.0, 900_000)
+            .await
+            .unwrap();
+        cambiar_estado_presupuesto(&pool, presupuesto, "enviado")
+            .await
+            .unwrap();
+
+        let resultado = eliminar_presupuesto(&pool, presupuesto).await;
+
+        assert!(resultado.is_err());
+    }
+
+    #[tokio::test]
+    async fn el_filtro_de_presupuestos_deja_fuera_los_demas() {
+        let pool = pool_interno().await;
+        let (_cliente, vehiculo) = conjunto_de_prueba(&pool).await;
+        let primera = crear_orden(&pool, vehiculo, 45_000, None, None, None)
+            .await
+            .unwrap();
+        let segunda = crear_orden(&pool, vehiculo, 45_000, None, None, None)
+            .await
+            .unwrap();
+        let borrador = crear_presupuesto(&pool, primera.id, None, None)
+            .await
+            .unwrap()
+            .id;
+        let enviado = crear_presupuesto(&pool, segunda.id, None, None)
+            .await
+            .unwrap()
+            .id;
+        agregar_item(&pool, enviado, "repuesto", "Bomba", 1.0, 900_000)
+            .await
+            .unwrap();
+        cambiar_estado_presupuesto(&pool, enviado, "enviado")
+            .await
+            .unwrap();
+
+        let en_borrador = listar_presupuestos(&pool, Some("borrador")).await.unwrap();
+        let en_enviado = listar_presupuestos(&pool, Some("enviado")).await.unwrap();
+
+        assert_eq!(en_borrador.len(), 1);
+        assert_eq!(en_borrador[0].id, borrador);
+        assert_eq!(en_enviado.len(), 1);
+        assert_eq!(en_enviado[0].id, enviado);
     }
 }

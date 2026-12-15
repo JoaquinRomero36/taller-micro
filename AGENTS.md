@@ -2,9 +2,9 @@
 
 ## Estado del repo
 
-**Fases 1 a 4 completas.** Andamiaje Tauri, esquema inicial, clientes, vehículos y
-órdenes de trabajo con su ciclo de estados. 34 tests de Rust pasando. Faltan
-presupuestos e historial (fases 5 y 6).
+**Fases 1 a 5 completas.** Andamiaje Tauri, esquema inicial, clientes, vehículos,
+órdenes de trabajo con su ciclo de estados y presupuestos con ítems en centavos.
+47 tests de Rust pasando. Falta el historial (fase 6).
 
 Lo técnico está verificado contra `../turnero-micro` (app hermana, terminada).
 Cuando el código crezca, mantené este archivo al día con lo que realmente hay.
@@ -73,6 +73,14 @@ Decisiones que no son obvias:
 - `ordenes.estado`: `ingresado` → `presupuestado` → `en_reparacion` → `terminado` →
   `entregado`, más `esperando_repuesto` y `cancelado` como laterales.
 - `presupuestos.estado`: `borrador`, `enviado`, `aprobado`, `rechazado`, `vencido`.
+  `borrador → enviado → aprobado|rechazado|vencido`; `rechazado` y `vencido` vuelven a
+  `borrador` para corregir; `aprobado` es terminal (es lo que se cobra).
+- **Los ítems y la ficha del presupuesto solo se editan en `borrador`.** Enviado o
+  aprobado es un documento que ya salió del taller: se corrige reabriéndolo a borrador,
+  no editándolo en silencio. El backend lo rechaza (`exigir_borrador`).
+- No se puede enviar un presupuesto sin ítems, ni presupuestar una OT `entregado` o
+  `cancelado`. Aprobar un presupuesto **no** mueve el estado de la OT: eso lo decide el
+  taller a mano en Órdenes.
 - Una OT `entregado` o `cancelado` es **terminal e inmutable**: si hay que corregir algo,
   se reabre explícitamente (nuevo estado), nunca se edita en silencio un registro histórico.
 - Al pasar a `entregado`, actualizar `vehiculos.km_actual` con `ordenes.km_ingreso`.
@@ -114,8 +122,9 @@ src-tauri/src/models.rs     structs serde + FromRow, espejo del esquema SQL
 src-tauri/src/commands.rs   lógica + validaciones + wrappers #[tauri::command]
 src-tauri/migrations/000N_*.sql
 src/api.ts                  tipos + TODOS los wrappers de `invoke`, un solo lugar
-src/estados.ts              etiquetas y transiciones de la orden, espejo de
-                            TRANSICIONES en commands.rs (el backend es la autoridad)
+src/estados.ts              etiquetas y transiciones de la orden y del presupuesto,
+                            espejo de TRANSICIONES[_PRESUPUESTO] en commands.rs
+                            (el backend es la autoridad)
 src/App.tsx                 nav por useState, sin router
 src/sections/               Vehiculos, Ordenes, Presupuestos, Clientes, ...
 ```
@@ -179,7 +188,7 @@ base. Backup = copiar ese archivo con la app cerrada.
 2. ✅ Esquema inicial y tests
 3. ✅ Clientes y vehículos
 4. ✅ Órdenes de trabajo
-5. ⏳ Presupuestos
+5. ✅ Presupuestos
 6. ⏳ Historial y transiciones de estado
 7. ⏳ Instalador + README para el taller
 

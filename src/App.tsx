@@ -2,12 +2,14 @@ import { useEffect, useState } from "react";
 import { api, mensajeError, type DbInfo } from "./api";
 import Clientes from "./sections/Clientes";
 import Ordenes from "./sections/Ordenes";
+import Presupuestos from "./sections/Presupuestos";
 import Vehiculos from "./sections/Vehiculos";
 import "./App.css";
 
 const SECCIONES = [
   { id: "inicio", etiqueta: "Inicio" },
   { id: "ordenes", etiqueta: "Órdenes" },
+  { id: "presupuestos", etiqueta: "Presupuestos" },
   { id: "vehiculos", etiqueta: "Vehículos" },
   { id: "clientes", etiqueta: "Clientes" },
 ] as const;
@@ -72,7 +74,7 @@ function Inicio() {
       <ul className="lista-pendiente">
         <li className="hecho">Clientes y vehículos</li>
         <li className="hecho">Órdenes de trabajo</li>
-        <li>Presupuestos</li>
+        <li className="hecho">Presupuestos</li>
         <li>Historial de reparaciones</li>
       </ul>
     </section>
@@ -110,6 +112,7 @@ export default function App() {
       <main className="contenido">
         {seccion === "inicio" && <Inicio />}
         {seccion === "ordenes" && <Ordenes />}
+        {seccion === "presupuestos" && <Presupuestos />}
         {seccion === "vehiculos" && <Vehiculos />}
         {seccion === "clientes" && <Clientes />}
       </main>

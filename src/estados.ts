@@ -55,3 +55,57 @@ export function etiquetaAccion(destino: string): string {
       return destino;
   }
 }
+
+/* ---------- presupuestos ---------- */
+
+export const ESTADOS_PRESUPUESTO = [
+  { id: "borrador", etiqueta: "Borrador" },
+  { id: "enviado", etiqueta: "Enviado" },
+  { id: "aprobado", etiqueta: "Aprobado" },
+  { id: "rechazado", etiqueta: "Rechazado" },
+  { id: "vencido", etiqueta: "Vencido" },
+] as const;
+
+const ETIQUETAS_PRESUPUESTO = new Map(
+  ESTADOS_PRESUPUESTO.map((e) => [e.id as string, e.etiqueta]),
+);
+
+export function etiquetaEstadoPresupuesto(estado: string): string {
+  return ETIQUETAS_PRESUPUESTO.get(estado) ?? estado;
+}
+
+/** Espejo de `TRANSICIONES_PRESUPUESTO` en el backend. */
+export const SIGUIENTES_PRESUPUESTO: Record<string, readonly string[]> = {
+  borrador: ["enviado"],
+  enviado: ["aprobado", "rechazado", "vencido"],
+  aprobado: [],
+  rechazado: ["borrador"],
+  vencido: ["borrador"],
+};
+
+export function etiquetaAccionPresupuesto(destino: string): string {
+  switch (destino) {
+    case "enviado":
+      return "Enviar al cliente";
+    case "aprobado":
+      return "Marcar aprobado";
+    case "rechazado":
+      return "Marcar rechazado";
+    case "vencido":
+      return "Marcar vencido";
+    case "borrador":
+      return "Volver a borrador";
+    default:
+      return destino;
+  }
+}
+
+/** Tipos de ítem, espejo del CHECK de `presupuesto_items.tipo`. */
+export const TIPOS_ITEM = [
+  { id: "repuesto", etiqueta: "Repuesto" },
+  { id: "mano_obra", etiqueta: "Mano de obra" },
+] as const;
+
+export function etiquetaTipoItem(tipo: string): string {
+  return TIPOS_ITEM.find((t) => t.id === tipo)?.etiqueta ?? tipo;
+}

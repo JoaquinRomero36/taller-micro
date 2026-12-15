@@ -57,3 +57,37 @@ pub struct Orden {
     pub presupuestos: i64,
     pub reparaciones: i64,
 }
+
+/// Presupuesto con la orden, el vehículo y el cliente resueltos.
+///
+/// `total_centavos` se calcula al leer (`SUM(cantidad * precio_unitario_centavos)`),
+/// nunca se guarda: un total denormalizado se desincroniza en la primera edición.
+#[derive(Debug, Clone, Serialize, FromRow)]
+pub struct Presupuesto {
+    pub id: i64,
+    pub orden_id: i64,
+    pub numero: String,
+    pub patente: String,
+    pub vehiculo: String,
+    pub cliente: String,
+    pub estado: String,
+    pub validez_hasta: Option<String>,
+    pub notas: Option<String>,
+    pub creado_en: String,
+    pub items: i64,
+    pub total_centavos: i64,
+}
+
+/// Ítem de presupuesto: un repuesto o una línea de mano de obra.
+///
+/// `cantidad` es REAL a propósito: 1,5 horas de mano de obra es normal.
+#[derive(Debug, Clone, Serialize, FromRow)]
+pub struct PresupuestoItem {
+    pub id: i64,
+    pub presupuesto_id: i64,
+    pub tipo: String,
+    pub descripcion: String,
+    pub cantidad: f64,
+    pub precio_unitario_centavos: i64,
+    pub subtotal_centavos: i64,
+}
