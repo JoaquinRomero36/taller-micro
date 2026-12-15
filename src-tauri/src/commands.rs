@@ -1,7 +1,7 @@
 use sqlx::SqlitePool;
 
 use crate::DbState;
-use crate::models::{Cliente, Vehiculo};
+use crate::models::{Cliente, Orden, Vehiculo};
 
 const MAX_NOMBRE: usize = 120;
 const MAX_TELEFONO: usize = 40;
@@ -520,6 +520,375 @@ pub async fn eliminar_vehiculo(pool: &SqlitePool, id: i64) -> Result<(), String>
     Ok(())
 }
 
+// ---------- órdenes de trabajo ----------
+
+const ESTADOS: [&str; 7] = [
+    "ingresado",
+    "presupuestado",
+    "esperando_repuesto",
+    "en_reparacion",
+    "terminado",
+    "entregado",
+    "cancelado",
+];
+
+const MAX_TEXTO_ORDEN: usize = 2000;
+
+/// Transiciones permitidas. `entregado` es terminal: es el registro histórico.
+const TRANSICIONES: [(&str, &[&str]); 7] = [
+    (
+        "ingresado",
+        &[
+            "presupuestado",
+            "en_reparacion",
+            "esperando_repuesto",
+            "cancelado",
+        ],
+    ),
+    (
+        "presupuestado",
+        &["en_reparacion", "esperando_repuesto", "cancelado"],
+    ),
+    ("esperando_repuesto", &["en_reparacion", "cancelado"]),
+    (
+        "en_reparacion",
+        &["terminado", "esperando_repuesto", "cancelado"],
+    ),
+    ("terminado", &["entregado", "en_reparacion", "cancelado"]),
+    ("entregado", &[]),
+    // Reactivar una orden cancelada es explícito: vuelve a empezar.
+    ("cancelado", &["ingresado"]),
+];
+
+const ORDEN_SQL: &str = "
+    SELECT o.id, o.numero, o.vehiculo_id, o.cliente_id,
+           v.patente, v.marca || ' ' || v.modelo AS vehiculo,
+           c.nombre AS cliente,
+           o.estado, o.fecha_ingreso, o.fecha_estimada, o.fecha_entrega,
+           o.km_ingreso, o.falla_reportada, o.diagnostico, o.notas,
+           (SELECT COUNT(*) FROM presupuestos p WHERE p.orden_id = o.id) AS presupuestos,
+           (SELECT COUNT(*) FROM reparaciones r WHERE r.orden_id = o.id) AS reparaciones
+    FROM ordenes o
+    JOIN vehiculos v ON v.id = o.vehiculo_id
+    JOIN clientes c ON c.id = o.cliente_id";
+
+fn transiciones_permitidas(estado: &str) -> &'static [&'static str] {
+    TRANSICIONES
+        .iter()
+        .find(|(e, _)| *e == estado)
+        .map(|(_, t)| *t)
+        .unwrap_or(&[])
+}
+
+fn validar_fecha(fecha: &str) -> Result<(), String> {
+    let invalida = || format!("\"{fecha}\" no es una fecha válida (YYYY-MM-DD).");
+    let bytes = fecha.as_bytes();
+    if bytes.len() != 10 || bytes[4] != b'-' || bytes[7] != b'-' {
+        return Err(invalida());
+    }
+    let anio: i32 = fecha[0..4].parse().map_err(|_| invalida())?;
+    let mes: u32 = fecha[5..7].parse().map_err(|_| invalida())?;
+    let dia: u32 = fecha[8..10].parse().map_err(|_| invalida())?;
+    if !(1..=12).contains(&mes) {
+        return Err(invalida());
+    }
+    let bisiesto = (anio % 4 == 0 && anio % 100 != 0) || anio % 400 == 0;
+    let dias = match mes {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        _ if bisiesto => 29,
+        _ => 28,
+    };
+    if !(1..=dias).contains(&dia) {
+        return Err(invalida());
+    }
+    Ok(())
+}
+
+/// Correlativo legible por año: OT-2026-0001, OT-2026-0002…
+async fn siguiente_numero(pool: &SqlitePool) -> Result<String, String> {
+    let anio: String = sqlx::query_scalar("SELECT strftime('%Y', 'now', 'localtime')")
+        .fetch_one(pool)
+        .await
+        .map_err(err)?;
+    let prefijo = format!("OT-{anio}-");
+    // substr(numero, 9) saltea "OT-AAAA-" (8 caracteres).
+    let ultimo: i64 = sqlx::query_scalar(
+        "SELECT COALESCE(MAX(CAST(substr(numero, 9) AS INTEGER)), 0)
+           FROM ordenes WHERE numero LIKE ?",
+    )
+    .bind(format!("{prefijo}%"))
+    .fetch_one(pool)
+    .await
+    .map_err(err)?;
+    Ok(format!("{prefijo}{:04}", ultimo + 1))
+}
+
+async fn obtener_orden(pool: &SqlitePool, id: i64) -> Result<Orden, String> {
+    sqlx::query_as::<_, Orden>(&format!("{ORDEN_SQL} WHERE o.id = ?"))
+        .bind(id)
+        .fetch_optional(pool)
+        .await
+        .map_err(err)?
+        .ok_or_else(|| "Orden de trabajo no encontrada.".into())
+}
+
+pub async fn listar_ordenes(
+    pool: &SqlitePool,
+    estado: Option<&str>,
+    busqueda: Option<&str>,
+) -> Result<Vec<Orden>, String> {
+    let estado = estado.map(str::trim).filter(|s| !s.is_empty());
+    if let Some(e) = estado
+        && !ESTADOS.contains(&e)
+    {
+        return Err(format!("Estado desconocido: \"{e}\"."));
+    }
+    let patron = busqueda
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(patron_busqueda);
+
+    // Parámetros numerados: ?1 estado, ?2 búsqueda. Cada uno se usa varias veces.
+    sqlx::query_as::<_, Orden>(&format!(
+        "{ORDEN_SQL}
+         WHERE (?1 IS NULL OR o.estado = ?1)
+           AND (?2 IS NULL
+                OR o.numero LIKE ?2 ESCAPE '\\'
+                OR v.patente LIKE ?2 ESCAPE '\\'
+                OR v.marca LIKE ?2 ESCAPE '\\'
+                OR v.modelo LIKE ?2 ESCAPE '\\'
+                OR c.nombre LIKE ?2 ESCAPE '\\'
+                OR COALESCE(o.falla_reportada, '') LIKE ?2 ESCAPE '\\')
+         ORDER BY o.id DESC"
+    ))
+    .bind(estado)
+    .bind(patron)
+    .fetch_all(pool)
+    .await
+    .map_err(err)
+}
+
+pub async fn crear_orden(
+    pool: &SqlitePool,
+    vehiculo_id: i64,
+    km_ingreso: i64,
+    falla_reportada: Option<&str>,
+    fecha_estimada: Option<&str>,
+    notas: Option<&str>,
+) -> Result<Orden, String> {
+    validar_km(km_ingreso)?;
+    validar_largo_opcional(falla_reportada, "La falla reportada", MAX_TEXTO_ORDEN)?;
+    validar_largo_opcional(notas, "Las notas", MAX_TEXTO_ORDEN)?;
+    if let Some(f) = fecha_estimada.map(str::trim).filter(|s| !s.is_empty()) {
+        validar_fecha(f)?;
+    }
+
+    let Some((cliente_id, km_actual)) =
+        sqlx::query_as::<_, (i64, i64)>("SELECT cliente_id, km_actual FROM vehiculos WHERE id = ?")
+            .bind(vehiculo_id)
+            .fetch_optional(pool)
+            .await
+            .map_err(err)?
+    else {
+        return Err("Elegí un vehículo válido para la orden.".into());
+    };
+
+    if km_ingreso < km_actual {
+        return Err(format!(
+            "El kilometraje de ingreso no puede ser menor al registrado en el vehículo ({km_actual} km)."
+        ));
+    }
+
+    let numero = siguiente_numero(pool).await?;
+
+    let res = sqlx::query(
+        "INSERT INTO ordenes
+             (numero, vehiculo_id, cliente_id, km_ingreso, falla_reportada,
+              fecha_estimada, notas)
+         VALUES (?, ?, ?, ?, ?, ?, ?)",
+    )
+    .bind(&numero)
+    .bind(vehiculo_id)
+    .bind(cliente_id)
+    .bind(km_ingreso)
+    .bind(normalizar_contacto(falla_reportada))
+    .bind(normalizar_contacto(fecha_estimada))
+    .bind(normalizar_contacto(notas))
+    .execute(pool)
+    .await
+    .map_err(err)?;
+
+    obtener_orden(pool, res.last_insert_rowid()).await
+}
+
+/// Edita la ficha de la orden. `km_ingreso` solo se puede corregir mientras esté
+/// en `ingresado`: después pasa a ser un dato histórico.
+pub async fn actualizar_orden(
+    pool: &SqlitePool,
+    id: i64,
+    falla_reportada: Option<&str>,
+    diagnostico: Option<&str>,
+    notas: Option<&str>,
+    fecha_estimada: Option<&str>,
+    km_ingreso: Option<i64>,
+) -> Result<Orden, String> {
+    validar_largo_opcional(falla_reportada, "La falla reportada", MAX_TEXTO_ORDEN)?;
+    validar_largo_opcional(diagnostico, "El diagnóstico", MAX_TEXTO_ORDEN)?;
+    validar_largo_opcional(notas, "Las notas", MAX_TEXTO_ORDEN)?;
+    if let Some(f) = fecha_estimada.map(str::trim).filter(|s| !s.is_empty()) {
+        validar_fecha(f)?;
+    }
+
+    let (estado, vehiculo_id): (String, i64) =
+        sqlx::query_as("SELECT estado, vehiculo_id FROM ordenes WHERE id = ?")
+            .bind(id)
+            .fetch_optional(pool)
+            .await
+            .map_err(err)?
+            .ok_or_else(|| "Orden de trabajo no encontrada.".to_string())?;
+
+    if let Some(km) = km_ingreso {
+        validar_km(km)?;
+        if estado != "ingresado" {
+            return Err(
+                "El kilometraje de ingreso solo se puede corregir mientras la orden está \
+                 en estado \"ingresado\"."
+                    .into(),
+            );
+        }
+        let km_actual: i64 = sqlx::query_scalar("SELECT km_actual FROM vehiculos WHERE id = ?")
+            .bind(vehiculo_id)
+            .fetch_one(pool)
+            .await
+            .map_err(err)?;
+        if km < km_actual {
+            return Err(format!(
+                "El kilometraje de ingreso no puede ser menor al registrado en el vehículo ({km_actual} km)."
+            ));
+        }
+    }
+
+    sqlx::query(
+        "UPDATE ordenes
+            SET falla_reportada = ?, diagnostico = ?, notas = ?, fecha_estimada = ?,
+                km_ingreso = COALESCE(?, km_ingreso),
+                actualizado_en = datetime('now')
+          WHERE id = ?",
+    )
+    .bind(normalizar_contacto(falla_reportada))
+    .bind(normalizar_contacto(diagnostico))
+    .bind(normalizar_contacto(notas))
+    .bind(normalizar_contacto(fecha_estimada))
+    .bind(km_ingreso)
+    .bind(id)
+    .execute(pool)
+    .await
+    .map_err(err)?;
+
+    obtener_orden(pool, id).await
+}
+
+pub async fn cambiar_estado_orden(
+    pool: &SqlitePool,
+    id: i64,
+    nuevo: &str,
+) -> Result<Orden, String> {
+    if !ESTADOS.contains(&nuevo) {
+        return Err(format!("Estado desconocido: \"{nuevo}\"."));
+    }
+
+    let mut tx = pool.begin().await.map_err(err)?;
+
+    let actual: String = sqlx::query_scalar("SELECT estado FROM ordenes WHERE id = ?")
+        .bind(id)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(err)?
+        .ok_or_else(|| "Orden de trabajo no encontrada.".to_string())?;
+
+    if actual == nuevo {
+        return Err(format!("La orden ya está en estado \"{nuevo}\"."));
+    }
+    if !transiciones_permitidas(&actual).contains(&nuevo) {
+        return Err(format!(
+            "No se puede pasar de \"{actual}\" a \"{nuevo}\" directamente."
+        ));
+    }
+
+    sqlx::query("UPDATE ordenes SET estado = ?, actualizado_en = datetime('now') WHERE id = ?")
+        .bind(nuevo)
+        .bind(id)
+        .execute(&mut *tx)
+        .await
+        .map_err(err)?;
+
+    // Al entregar: fecha de entrega y el odómetro del vehículo quedan al día.
+    if nuevo == "entregado" {
+        sqlx::query(
+            "UPDATE ordenes
+                SET fecha_entrega = COALESCE(fecha_entrega, date('now', 'localtime'))
+              WHERE id = ?",
+        )
+        .bind(id)
+        .execute(&mut *tx)
+        .await
+        .map_err(err)?;
+
+        sqlx::query(
+            "UPDATE vehiculos
+                SET km_actual = MAX(km_actual, (SELECT km_ingreso FROM ordenes WHERE id = ?))
+              WHERE id = (SELECT vehiculo_id FROM ordenes WHERE id = ?)",
+        )
+        .bind(id)
+        .bind(id)
+        .execute(&mut *tx)
+        .await
+        .map_err(err)?;
+    }
+
+    tx.commit().await.map_err(err)?;
+    obtener_orden(pool, id).await
+}
+
+pub async fn eliminar_orden(pool: &SqlitePool, id: i64) -> Result<(), String> {
+    let mut tx = pool.begin().await.map_err(err)?;
+
+    let (estado, presupuestos, reparaciones): (String, i64, i64) = sqlx::query_as(
+        "SELECT o.estado,
+                (SELECT COUNT(*) FROM presupuestos p WHERE p.orden_id = o.id),
+                (SELECT COUNT(*) FROM reparaciones r WHERE r.orden_id = o.id)
+           FROM ordenes o WHERE o.id = ?",
+    )
+    .bind(id)
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(err)?
+    .ok_or_else(|| "Orden de trabajo no encontrada.".to_string())?;
+
+    if presupuestos > 0 || reparaciones > 0 {
+        return Err(format!(
+            "No se puede eliminar: la orden tiene {presupuestos} presupuesto(s) y \
+             {reparaciones} reparación(es) registradas."
+        ));
+    }
+    if !matches!(estado.as_str(), "ingresado" | "cancelado") {
+        return Err(format!(
+            "Solo se pueden eliminar órdenes en estado \"ingresado\" o \"cancelado\"; \
+             esta está en \"{estado}\"."
+        ));
+    }
+
+    sqlx::query("DELETE FROM ordenes WHERE id = ?")
+        .bind(id)
+        .execute(&mut *tx)
+        .await
+        .map_err(err)?;
+
+    tx.commit().await.map_err(err)?;
+    Ok(())
+}
+
 // ---------- wrappers de Tauri ----------
 // Los argumentos llegan en camelCase desde JS; los structs salen en snake_case.
 
@@ -641,6 +1010,71 @@ pub async fn vehiculo_actualizar(
 #[tauri::command]
 pub async fn vehiculo_eliminar(state: tauri::State<'_, DbState>, id: i64) -> Result<(), String> {
     eliminar_vehiculo(&state.pool, id).await
+}
+
+#[tauri::command]
+pub async fn orden_listar(
+    state: tauri::State<'_, DbState>,
+    estado: Option<String>,
+    busqueda: Option<String>,
+) -> Result<Vec<Orden>, String> {
+    listar_ordenes(&state.pool, estado.as_deref(), busqueda.as_deref()).await
+}
+
+#[tauri::command]
+pub async fn orden_crear(
+    state: tauri::State<'_, DbState>,
+    vehiculo_id: i64,
+    km_ingreso: i64,
+    falla_reportada: Option<String>,
+    fecha_estimada: Option<String>,
+    notas: Option<String>,
+) -> Result<Orden, String> {
+    crear_orden(
+        &state.pool,
+        vehiculo_id,
+        km_ingreso,
+        falla_reportada.as_deref(),
+        fecha_estimada.as_deref(),
+        notas.as_deref(),
+    )
+    .await
+}
+
+#[tauri::command]
+pub async fn orden_actualizar(
+    state: tauri::State<'_, DbState>,
+    id: i64,
+    falla_reportada: Option<String>,
+    diagnostico: Option<String>,
+    notas: Option<String>,
+    fecha_estimada: Option<String>,
+    km_ingreso: Option<i64>,
+) -> Result<Orden, String> {
+    actualizar_orden(
+        &state.pool,
+        id,
+        falla_reportada.as_deref(),
+        diagnostico.as_deref(),
+        notas.as_deref(),
+        fecha_estimada.as_deref(),
+        km_ingreso,
+    )
+    .await
+}
+
+#[tauri::command]
+pub async fn orden_cambiar_estado(
+    state: tauri::State<'_, DbState>,
+    id: i64,
+    estado: String,
+) -> Result<Orden, String> {
+    cambiar_estado_orden(&state.pool, id, &estado).await
+}
+
+#[tauri::command]
+pub async fn orden_eliminar(state: tauri::State<'_, DbState>, id: i64) -> Result<(), String> {
+    eliminar_orden(&state.pool, id).await
 }
 
 #[cfg(test)]
@@ -889,5 +1323,216 @@ mod tests {
         assert_eq!(actualizado.cliente_id, nuevo);
         assert_eq!(actualizado.cliente, "Bruno Gómez");
         assert_eq!(actualizado.km_actual, 46_000);
+    }
+
+    // ---------- órdenes de trabajo ----------
+
+    /// Cliente + vehículo listos para abrir una orden.
+    async fn conjunto_de_prueba(pool: &SqlitePool) -> (i64, i64) {
+        let cliente = cliente_de_prueba(pool).await;
+        let vehiculo = vehiculo_de_prueba(pool, cliente).await;
+        (cliente, vehiculo)
+    }
+
+    #[tokio::test]
+    async fn el_numero_de_orden_es_correlativo_por_anio() {
+        let pool = pool_interno().await;
+        let (_cliente, vehiculo) = conjunto_de_prueba(&pool).await;
+
+        let primera = crear_orden(&pool, vehiculo, 45_000, Some("Ruido"), None, None)
+            .await
+            .unwrap();
+        let segunda = crear_orden(&pool, vehiculo, 45_000, Some("Frenos"), None, None)
+            .await
+            .unwrap();
+
+        let anio: String = sqlx::query_scalar("SELECT strftime('%Y', 'now', 'localtime')")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+
+        assert_eq!(primera.numero, format!("OT-{anio}-0001"));
+        assert_eq!(segunda.numero, format!("OT-{anio}-0002"));
+    }
+
+    #[tokio::test]
+    async fn una_orden_nueva_nace_ingresada_y_trae_la_patente() {
+        let pool = pool_interno().await;
+        let (_cliente, vehiculo) = conjunto_de_prueba(&pool).await;
+
+        let orden = crear_orden(&pool, vehiculo, 46_000, Some("No arranca"), None, None)
+            .await
+            .unwrap();
+
+        assert_eq!(orden.estado, "ingresado");
+        assert_eq!(orden.patente, "AB123CD");
+        assert_eq!(orden.vehiculo, "Fiat Cronos");
+        assert_eq!(orden.cliente, "Ana Pérez");
+        assert_eq!(orden.km_ingreso, 46_000);
+        assert!(orden.fecha_entrega.is_none());
+    }
+
+    #[tokio::test]
+    async fn no_se_puede_saltar_de_ingresado_a_entregado() {
+        let pool = pool_interno().await;
+        let (_cliente, vehiculo) = conjunto_de_prueba(&pool).await;
+        let orden = crear_orden(&pool, vehiculo, 45_000, None, None, None)
+            .await
+            .unwrap();
+
+        let resultado = cambiar_estado_orden(&pool, orden.id, "entregado").await;
+
+        assert!(resultado.is_err());
+        assert!(resultado.unwrap_err().contains("No se puede pasar"));
+    }
+
+    #[tokio::test]
+    async fn entregar_actualiza_el_km_del_vehiculo_y_la_fecha() {
+        let pool = pool_interno().await;
+        let (_cliente, vehiculo) = conjunto_de_prueba(&pool).await;
+        let orden = crear_orden(&pool, vehiculo, 52_000, Some("Service"), None, None)
+            .await
+            .unwrap();
+
+        for estado in ["en_reparacion", "terminado", "entregado"] {
+            cambiar_estado_orden(&pool, orden.id, estado).await.unwrap();
+        }
+
+        let entregada = obtener_orden(&pool, orden.id).await.unwrap();
+        assert_eq!(entregada.estado, "entregado");
+        assert_eq!(
+            entregada.fecha_entrega.as_deref().map(str::len),
+            Some(10),
+            "la fecha de entrega debe ser YYYY-MM-DD"
+        );
+
+        let km_vehiculo: i64 = sqlx::query_scalar("SELECT km_actual FROM vehiculos WHERE id = ?")
+            .bind(vehiculo)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(km_vehiculo, 52_000, "el odómetro debe quedar al día");
+    }
+
+    #[tokio::test]
+    async fn una_orden_entregada_es_terminal() {
+        let pool = pool_interno().await;
+        let (_cliente, vehiculo) = conjunto_de_prueba(&pool).await;
+        let orden = crear_orden(&pool, vehiculo, 45_000, None, None, None)
+            .await
+            .unwrap();
+        for estado in ["en_reparacion", "terminado", "entregado"] {
+            cambiar_estado_orden(&pool, orden.id, estado).await.unwrap();
+        }
+
+        let resultado = cambiar_estado_orden(&pool, orden.id, "en_reparacion").await;
+
+        assert!(resultado.is_err());
+    }
+
+    #[tokio::test]
+    async fn una_orden_cancelada_se_puede_reactivar() {
+        let pool = pool_interno().await;
+        let (_cliente, vehiculo) = conjunto_de_prueba(&pool).await;
+        let orden = crear_orden(&pool, vehiculo, 45_000, None, None, None)
+            .await
+            .unwrap();
+
+        cambiar_estado_orden(&pool, orden.id, "cancelado")
+            .await
+            .unwrap();
+        let reactivada = cambiar_estado_orden(&pool, orden.id, "ingresado")
+            .await
+            .unwrap();
+
+        assert_eq!(reactivada.estado, "ingresado");
+    }
+
+    #[tokio::test]
+    async fn el_km_de_ingreso_no_puede_ser_menor_al_del_vehiculo() {
+        let pool = pool_interno().await;
+        let (_cliente, vehiculo) = conjunto_de_prueba(&pool).await;
+
+        // el vehículo de prueba ya tiene 45.000 km
+        let resultado = crear_orden(&pool, vehiculo, 44_000, None, None, None).await;
+
+        assert!(resultado.is_err());
+        assert!(resultado.unwrap_err().contains("45000"));
+    }
+
+    #[tokio::test]
+    async fn no_se_puede_borrar_una_orden_con_presupuesto() {
+        let pool = pool_interno().await;
+        let (_cliente, vehiculo) = conjunto_de_prueba(&pool).await;
+        let orden = crear_orden(&pool, vehiculo, 45_000, None, None, None)
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO presupuestos (orden_id) VALUES (?)")
+            .bind(orden.id)
+            .execute(&pool)
+            .await
+            .unwrap();
+
+        let resultado = eliminar_orden(&pool, orden.id).await;
+
+        assert!(resultado.is_err());
+        assert!(resultado.unwrap_err().contains("1 presupuesto"));
+    }
+
+    #[tokio::test]
+    async fn se_puede_borrar_una_orden_ingresada_sin_documentos() {
+        let pool = pool_interno().await;
+        let (_cliente, vehiculo) = conjunto_de_prueba(&pool).await;
+        let orden = crear_orden(&pool, vehiculo, 45_000, None, None, None)
+            .await
+            .unwrap();
+
+        eliminar_orden(&pool, orden.id).await.unwrap();
+
+        assert!(listar_ordenes(&pool, None, None).await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn la_busqueda_de_ordenes_encuentra_por_patente() {
+        let pool = pool_interno().await;
+        let (_cliente, vehiculo) = conjunto_de_prueba(&pool).await;
+        crear_orden(&pool, vehiculo, 45_000, Some("Ruido"), None, None)
+            .await
+            .unwrap();
+
+        let encontradas = listar_ordenes(&pool, None, Some("AB123")).await.unwrap();
+
+        assert_eq!(encontradas.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn el_filtro_por_estado_deja_fuera_las_demas() {
+        let pool = pool_interno().await;
+        let (_cliente, vehiculo) = conjunto_de_prueba(&pool).await;
+        let orden = crear_orden(&pool, vehiculo, 45_000, None, None, None)
+            .await
+            .unwrap();
+        crear_orden(&pool, vehiculo, 45_000, None, None, None)
+            .await
+            .unwrap();
+        cambiar_estado_orden(&pool, orden.id, "en_reparacion")
+            .await
+            .unwrap();
+
+        let en_taller = listar_ordenes(&pool, Some("en_reparacion"), None)
+            .await
+            .unwrap();
+
+        assert_eq!(en_taller.len(), 1);
+        assert_eq!(en_taller[0].id, orden.id);
+    }
+
+    #[tokio::test]
+    async fn un_estado_inexistente_en_el_filtro_es_rechazado() {
+        let pool = pool_interno().await;
+
+        let resultado = listar_ordenes(&pool, Some("reparando"), None).await;
+
+        assert!(resultado.is_err());
     }
 }

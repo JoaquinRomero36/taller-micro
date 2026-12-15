@@ -31,6 +31,26 @@ export type Vehiculo = {
   ordenes: number;
 };
 
+export type Orden = {
+  id: number;
+  numero: string;
+  vehiculo_id: number;
+  cliente_id: number;
+  patente: string;
+  vehiculo: string;
+  cliente: string;
+  estado: string;
+  fecha_ingreso: string;
+  fecha_estimada: string | null;
+  fecha_entrega: string | null;
+  km_ingreso: number;
+  falla_reportada: string | null;
+  diagnostico: string | null;
+  notas: string | null;
+  presupuestos: number;
+  reparaciones: number;
+};
+
 /**
  * Los commands devuelven `Result<_, String>`, así que el error llega como string
  * plano. Normalizarlo en un solo lugar evita `String(e)` regado por las secciones.
@@ -114,4 +134,45 @@ export const api = {
     }),
 
   vehiculoEliminar: (id: number) => invoke<void>("vehiculo_eliminar", { id }),
+
+  // ---------- órdenes de trabajo ----------
+  ordenListar: (estado: string | null, busqueda: string | null) =>
+    invoke<Orden[]>("orden_listar", { estado, busqueda }),
+
+  ordenCrear: (
+    vehiculoId: number,
+    kmIngreso: number,
+    fallaReportada: string | null,
+    fechaEstimada: string | null,
+    notas: string | null,
+  ) =>
+    invoke<Orden>("orden_crear", {
+      vehiculoId,
+      kmIngreso,
+      fallaReportada,
+      fechaEstimada,
+      notas,
+    }),
+
+  ordenActualizar: (
+    id: number,
+    fallaReportada: string | null,
+    diagnostico: string | null,
+    notas: string | null,
+    fechaEstimada: string | null,
+    kmIngreso: number | null,
+  ) =>
+    invoke<Orden>("orden_actualizar", {
+      id,
+      fallaReportada,
+      diagnostico,
+      notas,
+      fechaEstimada,
+      kmIngreso,
+    }),
+
+  ordenCambiarEstado: (id: number, estado: string) =>
+    invoke<Orden>("orden_cambiar_estado", { id, estado }),
+
+  ordenEliminar: (id: number) => invoke<void>("orden_eliminar", { id }),
 };

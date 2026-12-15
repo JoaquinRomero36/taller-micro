@@ -2,9 +2,9 @@
 
 ## Estado del repo
 
-**Fases 1 a 3 completas.** Andamiaje Tauri, esquema inicial, y el CRUD de clientes y
-vehículos con sus dos pantallas. 22 tests de Rust pasando. Falta la UI de órdenes,
-presupuestos e historial (fases 4 a 6).
+**Fases 1 a 4 completas.** Andamiaje Tauri, esquema inicial, clientes, vehículos y
+órdenes de trabajo con su ciclo de estados. 34 tests de Rust pasando. Faltan
+presupuestos e historial (fases 5 y 6).
 
 Lo técnico está verificado contra `../turnero-micro` (app hermana, terminada).
 Cuando el código crezca, mantené este archivo al día con lo que realmente hay.
@@ -114,6 +114,8 @@ src-tauri/src/models.rs     structs serde + FromRow, espejo del esquema SQL
 src-tauri/src/commands.rs   lógica + validaciones + wrappers #[tauri::command]
 src-tauri/migrations/000N_*.sql
 src/api.ts                  tipos + TODOS los wrappers de `invoke`, un solo lugar
+src/estados.ts              etiquetas y transiciones de la orden, espejo de
+                            TRANSICIONES en commands.rs (el backend es la autoridad)
 src/App.tsx                 nav por useState, sin router
 src/sections/               Vehiculos, Ordenes, Presupuestos, Clientes, ...
 ```
@@ -170,7 +172,7 @@ base. Backup = copiar ese archivo con la app cerrada.
 1. ✅ Scaffold + DB + migraciones
 2. ✅ Esquema inicial y tests
 3. ✅ Clientes y vehículos
-4. ⏳ Órdenes de trabajo
+4. ✅ Órdenes de trabajo
 5. ⏳ Presupuestos
 6. ⏳ Historial y transiciones de estado
 7. ⏳ Instalador + README para el taller

@@ -35,3 +35,25 @@ pub struct Vehiculo {
     pub notas: Option<String>,
     pub ordenes: i64,
 }
+
+/// Orden de trabajo con patente, vehículo y cliente ya resueltos.
+#[derive(Debug, Clone, Serialize, FromRow)]
+pub struct Orden {
+    pub id: i64,
+    pub numero: String,
+    pub vehiculo_id: i64,
+    pub cliente_id: i64,
+    pub patente: String,
+    pub vehiculo: String,
+    pub cliente: String,
+    pub estado: String,
+    pub fecha_ingreso: String,
+    pub fecha_estimada: Option<String>,
+    pub fecha_entrega: Option<String>,
+    pub km_ingreso: i64,
+    pub falla_reportada: Option<String>,
+    pub diagnostico: Option<String>,
+    pub notas: Option<String>,
+    pub presupuestos: i64,
+    pub reparaciones: i64,
+}

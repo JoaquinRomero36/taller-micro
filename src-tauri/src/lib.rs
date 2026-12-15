@@ -70,6 +70,11 @@ pub fn run() {
             commands::vehiculo_crear,
             commands::vehiculo_actualizar,
             commands::vehiculo_eliminar,
+            commands::orden_listar,
+            commands::orden_crear,
+            commands::orden_actualizar,
+            commands::orden_cambiar_estado,
+            commands::orden_eliminar,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
