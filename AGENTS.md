@@ -163,6 +163,12 @@ base. Backup = copiar ese archivo con la app cerrada.
 - Vite en 1420 con `strictPort: true`: si el puerto está tomado, `tauri dev` muere.
 - **No hay ESLint, Prettier ni test runner de TS.** `tsc` (dentro de `npm run build`) es
   toda la verificación del frontend. No agregues tooling nuevo sin que se pida.
+- **Si una pantalla nueva aparece en blanco y las viejas andan**: mirá la consola de
+  Vite. Es el caché de dependencias con dos copias de React (`504 Outdated Optimize
+  Dep`); el componente nuevo usa otra copia, los hooks tiran error y React borra su
+  subárbol en silencio. Se arregla parando el dev server, borrando `node_modules/.vite`
+  y arrancando de nuevo. `src/main.tsx` tiene un límite de errores que muestra el
+  mensaje en pantalla en vez de dejar la ventana vacía.
 - Automatizando la ventana con PowerShell/UIA: los `.ps1` con acentos necesitan **BOM
   UTF-8**; `input[type=number]` es `ControlType.Spinner` (no `Edit`); las filas fuera de
   pantalla necesitan `ScrollItemPattern.ScrollIntoView()` antes del click.
