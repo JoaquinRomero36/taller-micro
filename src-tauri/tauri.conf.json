@@ -1,0 +1,47 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Taller",
+  "version": "0.1.0",
+  "identifier": "com.taller.micro",
+  "build": {
+    "beforeDevCommand": "npm run dev",
+    "devUrl": "http://localhost:1420",
+    "beforeBuildCommand": "npm run build",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "windows": [
+      {
+        "title": "Taller",
+        "width": 1180,
+        "height": 780,
+        "minWidth": 960,
+        "minHeight": 620
+      }
+    ],
+    "security": {
+      "csp": null
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": "all",
+    "publisher": "Taller",
+    "copyright": "© 2026 Taller",
+    "shortDescription": "Gestión local de vehículos, órdenes de trabajo y presupuestos para talleres mecánicos.",
+    "longDescription": "Taller permite registrar vehículos, abrir órdenes de trabajo, armar presupuestos y seguir el estado de cada reparación. Funciona sin internet y guarda todos los datos en la computadora.",
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.icns",
+      "icons/icon.ico"
+    ],
+    "windows": {
+      "nsis": {
+        "languages": ["Spanish"],
+        "displayLanguageSelector": false
+      }
+    }
+  }
+}
