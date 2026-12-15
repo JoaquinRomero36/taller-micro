@@ -1,14 +1,18 @@
 :root {
-  --bg: #14161a;
-  --panel: #1b1f26;
-  --panel-2: #21262e;
-  --borde: #2d333d;
-  --texto: #e6e9ee;
-  --texto-suave: #97a1b0;
-  --acento: #f0a43a;
-  --error: #ff6b6b;
-  --error-bg: #3a1d1f;
+  --bg: #f4f5f7;
+  --panel: #ffffff;
+  --panel-2: #eceef2;
+  --borde: #e3e6eb;
+  --borde-fuerte: #d3d8e0;
+  --texto: #1b1f27;
+  --texto-suave: #667085;
+  --acento: #b45309;
+  --acento-suave: #f59e0b;
+  --error: #b42318;
+  --error-bg: #fef3f2;
+  --error-borde: #fda29b;
 
+  color-scheme: light;
   font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
   font-size: 15px;
   line-height: 1.5;
@@ -56,8 +60,8 @@ body {
   width: 34px;
   height: 34px;
   border-radius: 9px;
-  background: var(--acento);
-  color: #1b1408;
+  background: var(--acento-suave);
+  color: #422006;
   font-weight: 700;
   font-size: 17px;
 }
@@ -100,7 +104,8 @@ body {
 .nav-item.activo {
   background: var(--panel-2);
   color: var(--texto);
-  box-shadow: inset 2px 0 0 var(--acento);
+  font-weight: 600;
+  box-shadow: inset 2px 0 0 var(--acento-suave);
 }
 
 /* ---------- contenido ---------- */
@@ -130,7 +135,7 @@ body {
 
 h2 {
   margin: 30px 0 10px;
-  font-size: 15px;
+  font-size: 13px;
   font-weight: 600;
   text-transform: uppercase;
   letter-spacing: 0.7px;
@@ -153,6 +158,7 @@ h2 {
   background: var(--panel);
   border: 1px solid var(--borde);
   border-radius: 11px;
+  box-shadow: 0 1px 2px rgb(16 24 40 / 4%);
 }
 
 .tarjeta-etiqueta {
@@ -191,7 +197,7 @@ h2 {
 
 .banner.error {
   background: var(--error-bg);
-  border: 1px solid #6b2d31;
+  border: 1px solid var(--error-borde);
   color: var(--error);
 }
 
@@ -218,10 +224,265 @@ h2 {
 .lista-pendiente li::before {
   content: "○";
   margin-right: 10px;
-  color: var(--borde);
+  color: var(--borde-fuerte);
+}
+
+/* ---------- formularios y listas de las secciones ---------- */
+
+.seccion {
+  max-width: 1180px;
+}
+
+.grid-2 {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 14px;
+  align-items: start;
+}
+
+.tarjeta h2 {
+  margin: 0 0 14px;
+  padding: 0;
+  font-size: 13px;
+  text-transform: uppercase;
+  letter-spacing: 0.7px;
+  color: var(--texto-suave);
+}
+
+input,
+select,
+textarea {
+  width: 100%;
+  padding: 9px 11px;
+  border: 1px solid var(--borde-fuerte);
+  border-radius: 8px;
+  background: var(--panel);
+  color: var(--texto);
+  font: inherit;
+  font-size: 14px;
+}
+
+input:focus,
+select:focus,
+textarea:focus {
+  outline: 2px solid var(--acento-suave);
+  outline-offset: 1px;
+  border-color: var(--acento-suave);
+}
+
+textarea {
+  resize: vertical;
+}
+
+.fila-alta {
+  display: grid;
+  grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) auto;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.fila-alta-vehiculo {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr);
+}
+
+.fila-alta-vehiculo select,
+.fila-alta-vehiculo .btn {
+  grid-column: span 3;
+}
+
+.buscar {
+  margin-bottom: 10px;
+}
+
+.campo {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin-bottom: 11px;
+}
+
+.campo label {
+  font-size: 12px;
+  text-transform: uppercase;
+  letter-spacing: 0.4px;
+  color: var(--texto-suave);
+}
+
+.campo-fila {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+
+.acciones {
+  display: flex;
+  gap: 8px;
+  margin-top: 16px;
+}
+
+.btn {
+  appearance: none;
+  padding: 9px 14px;
+  border: 1px solid var(--borde-fuerte);
+  border-radius: 8px;
+  background: var(--panel);
+  color: var(--texto);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.btn:hover:not(:disabled) {
+  background: var(--panel-2);
+}
+
+.btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.btn-primario {
+  background: var(--acento-suave);
+  border-color: var(--acento-suave);
+  color: #422006;
+  font-weight: 600;
+}
+
+.btn-primario:hover:not(:disabled) {
+  background: #e8930a;
+}
+
+.btn-peligro {
+  color: var(--error);
+  border-color: var(--error-borde);
+}
+
+.btn-peligro:hover:not(:disabled) {
+  background: var(--error-bg);
+}
+
+.lista {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  max-height: 54vh;
+  overflow-y: auto;
+  border: 1px solid var(--borde);
+  border-radius: 9px;
+}
+
+.item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--borde);
+  cursor: pointer;
+}
+
+.item:last-child {
+  border-bottom: 0;
+}
+
+.item:hover {
+  background: var(--panel-2);
+}
+
+.item.activo {
+  background: #fff7ed;
+  box-shadow: inset 3px 0 0 var(--acento-suave);
+}
+
+.item-nombre {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14.5px;
+  font-weight: 550;
+  flex-wrap: wrap;
+}
+
+.item-detalle {
+  font-size: 12.5px;
+  color: var(--texto-suave);
+}
+
+.patente {
+  font-family: Consolas, "Cascadia Mono", monospace;
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 1px;
+  padding: 1px 7px;
+  border-radius: 5px;
+  background: #f1f3f6;
+  border: 1px solid var(--borde-fuerte);
+}
+
+.badge {
+  font-size: 11px;
+  font-weight: 600;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: #f1f3f6;
+  color: var(--texto-suave);
+  border: 1px solid var(--borde);
+}
+
+.vacio {
+  padding: 14px 12px;
+  color: var(--texto-suave);
+  font-size: 14px;
+  margin: 0;
+}
+
+.nota {
+  margin: 10px 0 0;
+  font-size: 12.5px;
+  color: var(--texto-suave);
+}
+
+.banner.ok {
+  background: #ecfdf3;
+  border: 1px solid #abefc6;
+  color: #067647;
+}
+
+.banner.aviso {
+  background: #fffaeb;
+  border: 1px solid #fedf89;
+  color: #b54708;
+}
+
+.lista-pendiente li.hecho {
+  color: var(--texto);
+}
+
+.lista-pendiente li.hecho::before {
+  content: "✓";
+  color: #067647;
+  font-weight: 700;
+}
+
+@media (max-width: 900px) {
+  .grid-2 {
+    grid-template-columns: 1fr;
+  }
+
+  .fila-alta,
+  .fila-alta-vehiculo {
+    grid-template-columns: 1fr;
+  }
+
+  .fila-alta-vehiculo select,
+  .fila-alta-vehiculo .btn {
+    grid-column: auto;
+  }
 }
 
 @media (max-width: 720px) {
+
   .app {
     flex-direction: column;
   }

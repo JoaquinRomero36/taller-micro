@@ -2,9 +2,9 @@
 
 ## Estado del repo
 
-**Fases 1 y 2 completas** (andamiaje + esquema). Ya existen el proyecto Tauri, el pool
-de SQLite, la migración inicial y los tests del esquema (8 tests pasando). Todavía no hay
-`commands.rs` ni secciones de UI más allá de `Inicio`: eso entra en la fase 3.
+**Fases 1 a 3 completas.** Andamiaje Tauri, esquema inicial, y el CRUD de clientes y
+vehículos con sus dos pantallas. 22 tests de Rust pasando. Falta la UI de órdenes,
+presupuestos e historial (fases 4 a 6).
 
 Lo técnico está verificado contra `../turnero-micro` (app hermana, terminada).
 Cuando el código crezca, mantené este archivo al día con lo que realmente hay.
@@ -112,7 +112,6 @@ src-tauri/src/lib.rs        setup: app_data_dir, pool como Tauri state (DbState)
 src-tauri/src/db.rs         init_db() + init_memory_db() (cfg(test))
 src-tauri/src/models.rs     structs serde + FromRow, espejo del esquema SQL
 src-tauri/src/commands.rs   lógica + validaciones + wrappers #[tauri::command]
-                            (todavía no existe: entra en la fase 3)
 src-tauri/migrations/000N_*.sql
 src/api.ts                  tipos + TODOS los wrappers de `invoke`, un solo lugar
 src/App.tsx                 nav por useState, sin router
@@ -170,7 +169,7 @@ base. Backup = copiar ese archivo con la app cerrada.
 
 1. ✅ Scaffold + DB + migraciones
 2. ✅ Esquema inicial y tests
-3. ⏳ Clientes y vehículos
+3. ✅ Clientes y vehículos
 4. ⏳ Órdenes de trabajo
 5. ⏳ Presupuestos
 6. ⏳ Historial y transiciones de estado

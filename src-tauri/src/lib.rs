@@ -1,3 +1,4 @@
+mod commands;
 mod db;
 mod models;
 
@@ -59,7 +60,17 @@ pub fn run() {
             });
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![db_info])
+        .invoke_handler(tauri::generate_handler![
+            db_info,
+            commands::cliente_listar,
+            commands::cliente_crear,
+            commands::cliente_actualizar,
+            commands::cliente_eliminar,
+            commands::vehiculo_listar,
+            commands::vehiculo_crear,
+            commands::vehiculo_actualizar,
+            commands::vehiculo_eliminar,
+        ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
 }
