@@ -489,6 +489,7 @@ export default function Presupuestos() {
                   }}
                 >
                   <select
+                    aria-label="Tipo de ítem"
                     value={itemForm.tipo}
                     onChange={(e) => setItemForm({ ...itemForm, tipo: e.currentTarget.value })}
                   >

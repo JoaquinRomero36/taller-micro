@@ -84,6 +84,11 @@ pub fn run() {
             commands::presupuesto_item_agregar,
             commands::presupuesto_item_actualizar,
             commands::presupuesto_item_eliminar,
+            commands::reparacion_listar,
+            commands::reparacion_crear,
+            commands::reparacion_actualizar,
+            commands::reparacion_eliminar,
+            commands::vehiculo_historial,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

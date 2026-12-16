@@ -91,3 +91,35 @@ pub struct PresupuestoItem {
     pub precio_unitario_centavos: i64,
     pub subtotal_centavos: i64,
 }
+
+/// Línea de trabajo realmente ejecutado sobre una orden.
+///
+/// No es un espejo de los ítems del presupuesto: lo presupuestado y lo hecho
+/// difieren seguido, y por eso son tablas separadas.
+#[derive(Debug, Clone, Serialize, FromRow)]
+pub struct Reparacion {
+    pub id: i64,
+    pub orden_id: i64,
+    pub descripcion: String,
+    pub fecha: String,
+    pub km: Option<i64>,
+    pub importe_centavos: i64,
+}
+
+/// Una orden entregada con sus reparaciones: una entrada del historial.
+///
+/// El historial no es una tabla, es esta consulta: OTs `entregado` de un
+/// vehículo, con lo que se hizo. `reparaciones` se llena con una segunda query
+/// (no hay join anidado que `FromRow` pueda armar solo).
+#[derive(Debug, Clone, Serialize, FromRow)]
+pub struct HistorialOrden {
+    pub orden_id: i64,
+    pub numero: String,
+    pub fecha_entrega: Option<String>,
+    pub km_ingreso: i64,
+    pub falla_reportada: Option<String>,
+    pub diagnostico: Option<String>,
+    pub total_centavos: i64,
+    #[sqlx(skip)]
+    pub reparaciones: Vec<Reparacion>,
+}

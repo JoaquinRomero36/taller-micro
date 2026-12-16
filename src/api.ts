@@ -76,6 +76,26 @@ export type PresupuestoItem = {
   subtotal_centavos: number;
 };
 
+export type Reparacion = {
+  id: number;
+  orden_id: number;
+  descripcion: string;
+  fecha: string;
+  km: number | null;
+  importe_centavos: number;
+};
+
+export type HistorialOrden = {
+  orden_id: number;
+  numero: string;
+  fecha_entrega: string | null;
+  km_ingreso: number;
+  falla_reportada: string | null;
+  diagnostico: string | null;
+  total_centavos: number;
+  reparaciones: Reparacion[];
+};
+
 /**
  * Los commands devuelven `Result<_, String>`, así que el error llega como string
  * plano. Normalizarlo en un solo lugar evita `String(e)` regado por las secciones.
@@ -251,4 +271,43 @@ export const api = {
 
   presupuestoItemEliminar: (id: number) =>
     invoke<void>("presupuesto_item_eliminar", { id }),
+
+  // ---------- reparaciones e historial ----------
+  reparacionListar: (ordenId: number) =>
+    invoke<Reparacion[]>("reparacion_listar", { ordenId }),
+
+  reparacionCrear: (
+    ordenId: number,
+    descripcion: string,
+    fecha: string | null,
+    km: number | null,
+    importeCentavos: number,
+  ) =>
+    invoke<Reparacion>("reparacion_crear", {
+      ordenId,
+      descripcion,
+      fecha,
+      km,
+      importeCentavos,
+    }),
+
+  reparacionActualizar: (
+    id: number,
+    descripcion: string,
+    fecha: string | null,
+    km: number | null,
+    importeCentavos: number,
+  ) =>
+    invoke<Reparacion>("reparacion_actualizar", {
+      id,
+      descripcion,
+      fecha,
+      km,
+      importeCentavos,
+    }),
+
+  reparacionEliminar: (id: number) => invoke<void>("reparacion_eliminar", { id }),
+
+  vehiculoHistorial: (vehiculoId: number) =>
+    invoke<HistorialOrden[]>("vehiculo_historial", { vehiculoId }),
 };

@@ -2,9 +2,10 @@
 
 ## Estado del repo
 
-**Fases 1 a 5 completas.** Andamiaje Tauri, esquema inicial, clientes, vehículos,
-órdenes de trabajo con su ciclo de estados y presupuestos con ítems en centavos.
-47 tests de Rust pasando. Falta el historial (fase 6).
+**Fases 1 a 6 completas.** Andamiaje Tauri, esquema inicial, clientes, vehículos,
+órdenes de trabajo con su ciclo de estados, presupuestos con ítems en centavos, y
+reparaciones con historial por vehículo. 56 tests de Rust pasando. Falta el instalador
+y el README del taller (fase 7).
 
 Lo técnico está verificado contra `../turnero-micro` (app hermana, terminada).
 Cuando el código crezca, mantené este archivo al día con lo que realmente hay.
@@ -61,6 +62,10 @@ Decisiones que no son obvias:
 - **`reparaciones` son líneas de trabajo ejecutado**, no un espejo de los ítems del
   presupuesto. Lo presupuestado y lo realmente hecho difieren seguido; están bien como
   tablas separadas.
+- **El trabajo se registra mientras la orden está abierta.** `reparaciones` solo se crea,
+  edita o borra si la OT no está `entregado` ni `cancelado` (`exigir_orden_abierta`):
+  una vez cerrada, es historial final. `fecha` vacía = hoy (localtime), `km` es opcional,
+  `importe_centavos` es `INTEGER` como todo el dinero.
 - **El total del presupuesto se calcula** con `SUM(cantidad * precio_unitario_centavos)`,
   no se guarda. Un total denormalizado se desincroniza en la primera edición de un ítem.
 - **`vehiculos.patente` va normalizada** (mayúsculas, sin espacios ni guiones) y es
@@ -126,7 +131,7 @@ src/estados.ts              etiquetas y transiciones de la orden y del presupues
                             espejo de TRANSICIONES[_PRESUPUESTO] en commands.rs
                             (el backend es la autoridad)
 src/App.tsx                 nav por useState, sin router
-src/sections/               Vehiculos, Ordenes, Presupuestos, Clientes, ...
+src/sections/               Vehiculos, Ordenes, Presupuestos, Historial, Clientes
 ```
 
 **Cada command nuevo se toca en tres lugares**: `commands.rs`, `generate_handler![]` en
@@ -189,7 +194,7 @@ base. Backup = copiar ese archivo con la app cerrada.
 3. ✅ Clientes y vehículos
 4. ✅ Órdenes de trabajo
 5. ✅ Presupuestos
-6. ⏳ Historial y transiciones de estado
+6. ✅ Historial y transiciones de estado
 7. ⏳ Instalador + README para el taller
 
 ## Referencia

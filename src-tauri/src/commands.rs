@@ -1,7 +1,9 @@
 use sqlx::SqlitePool;
 
 use crate::DbState;
-use crate::models::{Cliente, Orden, Presupuesto, PresupuestoItem, Vehiculo};
+use crate::models::{
+    Cliente, HistorialOrden, Orden, Presupuesto, PresupuestoItem, Reparacion, Vehiculo,
+};
 
 const MAX_NOMBRE: usize = 120;
 const MAX_TELEFONO: usize = 40;
@@ -1250,6 +1252,222 @@ pub async fn eliminar_item(pool: &SqlitePool, id: i64) -> Result<(), String> {
     Ok(())
 }
 
+// ---------- reparaciones e historial ----------
+
+const MAX_DESCRIPCION_REPARACION: usize = 300;
+/// Tope de cordura: mil millones de pesos de trabajo en una línea.
+const MAX_IMPORTE_REPARACION: i64 = 100_000_000_000;
+
+const REPARACION_SQL: &str = "
+    SELECT id, orden_id, descripcion, fecha, km, importe_centavos
+    FROM reparaciones";
+
+fn validar_reparacion(
+    descripcion: &str,
+    fecha: Option<&str>,
+    km: Option<i64>,
+    importe_centavos: i64,
+) -> Result<(), String> {
+    if descripcion.trim().is_empty() {
+        return Err("Escribí qué se hizo en la reparación.".into());
+    }
+    if descripcion.trim().chars().count() > MAX_DESCRIPCION_REPARACION {
+        return Err(format!(
+            "La descripción no puede superar los {MAX_DESCRIPCION_REPARACION} caracteres."
+        ));
+    }
+    if let Some(f) = fecha.map(str::trim).filter(|s| !s.is_empty()) {
+        validar_fecha(f)?;
+    }
+    if let Some(k) = km {
+        validar_km(k)?;
+    }
+    if importe_centavos < 0 {
+        return Err("El importe no puede ser negativo.".into());
+    }
+    if importe_centavos > MAX_IMPORTE_REPARACION {
+        return Err("El importe es demasiado alto.".into());
+    }
+    Ok(())
+}
+
+/// Una orden entregada o cancelada es terminal: su historial no se toca.
+/// Si hay que corregir algo, se registra en una orden nueva.
+async fn exigir_orden_abierta(
+    pool: &SqlitePool,
+    orden_id: i64,
+    accion: &str,
+) -> Result<(), String> {
+    let estado: String = sqlx::query_scalar("SELECT estado FROM ordenes WHERE id = ?")
+        .bind(orden_id)
+        .fetch_optional(pool)
+        .await
+        .map_err(err)?
+        .ok_or_else(|| "Orden de trabajo no encontrada.".to_string())?;
+    if matches!(estado.as_str(), "entregado" | "cancelado") {
+        return Err(format!(
+            "No se puede {accion} una reparación en una orden en estado \"{estado}\": \
+             la orden está cerrada. Abrí una orden nueva."
+        ));
+    }
+    Ok(())
+}
+
+async fn obtener_reparacion(pool: &SqlitePool, id: i64) -> Result<Reparacion, String> {
+    sqlx::query_as::<_, Reparacion>(&format!("{REPARACION_SQL} WHERE id = ?"))
+        .bind(id)
+        .fetch_optional(pool)
+        .await
+        .map_err(err)?
+        .ok_or_else(|| "Reparación no encontrada.".into())
+}
+
+/// Orden a la que pertenece una reparación (para validar antes de tocarla).
+async fn orden_de_reparacion(pool: &SqlitePool, id: i64) -> Result<i64, String> {
+    sqlx::query_scalar("SELECT orden_id FROM reparaciones WHERE id = ?")
+        .bind(id)
+        .fetch_optional(pool)
+        .await
+        .map_err(err)?
+        .ok_or_else(|| "Reparación no encontrada.".to_string())
+}
+
+pub async fn listar_reparaciones(
+    pool: &SqlitePool,
+    orden_id: i64,
+) -> Result<Vec<Reparacion>, String> {
+    // Valida que la orden exista: listar "nada" para una orden inexistente
+    // esconde errores de la UI.
+    let existe: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM ordenes WHERE id = ?")
+        .bind(orden_id)
+        .fetch_one(pool)
+        .await
+        .map_err(err)?;
+    if existe == 0 {
+        return Err("Orden de trabajo no encontrada.".into());
+    }
+
+    sqlx::query_as::<_, Reparacion>(&format!(
+        "{REPARACION_SQL} WHERE orden_id = ? ORDER BY fecha, id"
+    ))
+    .bind(orden_id)
+    .fetch_all(pool)
+    .await
+    .map_err(err)
+}
+
+pub async fn crear_reparacion(
+    pool: &SqlitePool,
+    orden_id: i64,
+    descripcion: &str,
+    fecha: Option<&str>,
+    km: Option<i64>,
+    importe_centavos: i64,
+) -> Result<Reparacion, String> {
+    validar_reparacion(descripcion, fecha, km, importe_centavos)?;
+    exigir_orden_abierta(pool, orden_id, "registrar").await?;
+
+    let res = sqlx::query(
+        "INSERT INTO reparaciones (orden_id, descripcion, fecha, km, importe_centavos)
+         VALUES (?, ?, COALESCE(?, date('now', 'localtime')), ?, ?)",
+    )
+    .bind(orden_id)
+    .bind(descripcion.trim())
+    .bind(normalizar_contacto(fecha))
+    .bind(km)
+    .bind(importe_centavos)
+    .execute(pool)
+    .await
+    .map_err(err)?;
+
+    obtener_reparacion(pool, res.last_insert_rowid()).await
+}
+
+pub async fn actualizar_reparacion(
+    pool: &SqlitePool,
+    id: i64,
+    descripcion: &str,
+    fecha: Option<&str>,
+    km: Option<i64>,
+    importe_centavos: i64,
+) -> Result<Reparacion, String> {
+    validar_reparacion(descripcion, fecha, km, importe_centavos)?;
+
+    let orden_id = orden_de_reparacion(pool, id).await?;
+    exigir_orden_abierta(pool, orden_id, "editar").await?;
+
+    sqlx::query(
+        "UPDATE reparaciones
+            SET descripcion = ?, fecha = COALESCE(?, fecha), km = ?, importe_centavos = ?
+          WHERE id = ?",
+    )
+    .bind(descripcion.trim())
+    .bind(normalizar_contacto(fecha))
+    .bind(km)
+    .bind(importe_centavos)
+    .bind(id)
+    .execute(pool)
+    .await
+    .map_err(err)?;
+
+    obtener_reparacion(pool, id).await
+}
+
+pub async fn eliminar_reparacion(pool: &SqlitePool, id: i64) -> Result<(), String> {
+    let orden_id = orden_de_reparacion(pool, id).await?;
+    exigir_orden_abierta(pool, orden_id, "eliminar").await?;
+
+    sqlx::query("DELETE FROM reparaciones WHERE id = ?")
+        .bind(id)
+        .execute(pool)
+        .await
+        .map_err(err)?;
+
+    Ok(())
+}
+
+/// Historial de un vehículo: sus órdenes entregadas, de la más nueva a la
+/// más vieja, cada una con las reparaciones que se hicieron.
+pub async fn historial_vehiculo(
+    pool: &SqlitePool,
+    vehiculo_id: i64,
+) -> Result<Vec<HistorialOrden>, String> {
+    let existe: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM vehiculos WHERE id = ?")
+        .bind(vehiculo_id)
+        .fetch_one(pool)
+        .await
+        .map_err(err)?;
+    if existe == 0 {
+        return Err("Vehículo no encontrado.".into());
+    }
+
+    let mut historial = sqlx::query_as::<_, HistorialOrden>(
+        "SELECT o.id AS orden_id, o.numero, o.fecha_entrega, o.km_ingreso,
+                o.falla_reportada, o.diagnostico,
+                COALESCE((SELECT SUM(r.importe_centavos)
+                            FROM reparaciones r WHERE r.orden_id = o.id), 0) AS total_centavos
+           FROM ordenes o
+          WHERE o.vehiculo_id = ? AND o.estado = 'entregado'
+          ORDER BY COALESCE(o.fecha_entrega, o.fecha_ingreso) DESC, o.id DESC",
+    )
+    .bind(vehiculo_id)
+    .fetch_all(pool)
+    .await
+    .map_err(err)?;
+
+    for orden in &mut historial {
+        orden.reparaciones = sqlx::query_as::<_, Reparacion>(&format!(
+            "{REPARACION_SQL} WHERE orden_id = ? ORDER BY fecha, id"
+        ))
+        .bind(orden.orden_id)
+        .fetch_all(pool)
+        .await
+        .map_err(err)?;
+    }
+
+    Ok(historial)
+}
+
 // ---------- wrappers de Tauri ----------
 // Los argumentos llegan en camelCase desde JS; los structs salen en snake_case.
 
@@ -1540,6 +1758,67 @@ pub async fn presupuesto_item_eliminar(
     id: i64,
 ) -> Result<(), String> {
     eliminar_item(&state.pool, id).await
+}
+
+#[tauri::command]
+pub async fn reparacion_listar(
+    state: tauri::State<'_, DbState>,
+    orden_id: i64,
+) -> Result<Vec<Reparacion>, String> {
+    listar_reparaciones(&state.pool, orden_id).await
+}
+
+#[tauri::command]
+pub async fn reparacion_crear(
+    state: tauri::State<'_, DbState>,
+    orden_id: i64,
+    descripcion: String,
+    fecha: Option<String>,
+    km: Option<i64>,
+    importe_centavos: i64,
+) -> Result<Reparacion, String> {
+    crear_reparacion(
+        &state.pool,
+        orden_id,
+        &descripcion,
+        fecha.as_deref(),
+        km,
+        importe_centavos,
+    )
+    .await
+}
+
+#[tauri::command]
+pub async fn reparacion_actualizar(
+    state: tauri::State<'_, DbState>,
+    id: i64,
+    descripcion: String,
+    fecha: Option<String>,
+    km: Option<i64>,
+    importe_centavos: i64,
+) -> Result<Reparacion, String> {
+    actualizar_reparacion(
+        &state.pool,
+        id,
+        &descripcion,
+        fecha.as_deref(),
+        km,
+        importe_centavos,
+    )
+    .await
+}
+
+#[tauri::command]
+pub async fn reparacion_eliminar(state: tauri::State<'_, DbState>, id: i64) -> Result<(), String> {
+    eliminar_reparacion(&state.pool, id).await
+}
+
+#[tauri::command]
+pub async fn vehiculo_historial(
+    state: tauri::State<'_, DbState>,
+    vehiculo_id: i64,
+) -> Result<Vec<HistorialOrden>, String> {
+    historial_vehiculo(&state.pool, vehiculo_id).await
 }
 
 #[cfg(test)]
@@ -2260,5 +2539,198 @@ mod tests {
         assert_eq!(en_borrador[0].id, borrador);
         assert_eq!(en_enviado.len(), 1);
         assert_eq!(en_enviado[0].id, enviado);
+    }
+
+    // ---------- reparaciones e historial ----------
+
+    /// Orden abierta lista para cargarle trabajo ejecutado.
+    async fn orden_de_prueba(pool: &SqlitePool) -> i64 {
+        let (_cliente, vehiculo) = conjunto_de_prueba(pool).await;
+        crear_orden(pool, vehiculo, 45_000, Some("Frenos"), None, None)
+            .await
+            .unwrap()
+            .id
+    }
+
+    #[tokio::test]
+    async fn una_reparacion_queda_registrada_en_la_orden() {
+        let pool = pool_interno().await;
+        let orden = orden_de_prueba(&pool).await;
+
+        let reparacion = crear_reparacion(
+            &pool,
+            orden,
+            "Cambio de pastillas",
+            Some("2026-12-15"),
+            Some(45_120),
+            85_000_000,
+        )
+        .await
+        .unwrap();
+
+        let listado = listar_reparaciones(&pool, orden).await.unwrap();
+        let actualizada = obtener_orden(&pool, orden).await.unwrap();
+
+        assert_eq!(reparacion.fecha, "2026-12-15");
+        assert_eq!(listado.len(), 1);
+        assert_eq!(listado[0].importe_centavos, 85_000_000);
+        assert_eq!(actualizada.reparaciones, 1);
+    }
+
+    #[tokio::test]
+    async fn sin_fecha_la_reparacion_queda_con_la_de_hoy() {
+        let pool = pool_interno().await;
+        let orden = orden_de_prueba(&pool).await;
+
+        let reparacion = crear_reparacion(&pool, orden, "Ajuste", None, None, 0)
+            .await
+            .unwrap();
+
+        let hoy: String = sqlx::query_scalar("SELECT date('now', 'localtime')")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(reparacion.fecha, hoy);
+        assert!(reparacion.km.is_none());
+    }
+
+    #[tokio::test]
+    async fn no_se_registra_trabajo_en_una_orden_entregada() {
+        let pool = pool_interno().await;
+        let orden = orden_de_prueba(&pool).await;
+        for estado in ["en_reparacion", "terminado", "entregado"] {
+            cambiar_estado_orden(&pool, orden, estado).await.unwrap();
+        }
+
+        let resultado = crear_reparacion(&pool, orden, "Algo", None, None, 100).await;
+
+        assert!(resultado.is_err());
+        assert!(resultado.unwrap_err().contains("cerrada"));
+    }
+
+    #[tokio::test]
+    async fn no_se_edita_ni_borra_el_trabajo_de_una_orden_cancelada() {
+        let pool = pool_interno().await;
+        let orden = orden_de_prueba(&pool).await;
+        let reparacion = crear_reparacion(&pool, orden, "Diagnóstico", None, None, 0)
+            .await
+            .unwrap();
+        cambiar_estado_orden(&pool, orden, "cancelado")
+            .await
+            .unwrap();
+
+        let edicion = actualizar_reparacion(&pool, reparacion.id, "Otra cosa", None, None, 0).await;
+        let borrado = eliminar_reparacion(&pool, reparacion.id).await;
+
+        assert!(edicion.is_err());
+        assert!(borrado.is_err());
+    }
+
+    #[tokio::test]
+    async fn editar_y_borrar_una_reparacion() {
+        let pool = pool_interno().await;
+        let orden = orden_de_prueba(&pool).await;
+        let reparacion = crear_reparacion(&pool, orden, "Filtro", None, None, 50_000)
+            .await
+            .unwrap();
+
+        let editada = actualizar_reparacion(
+            &pool,
+            reparacion.id,
+            "Filtro de aire",
+            Some("2026-12-14"),
+            Some(45_200),
+            65_000,
+        )
+        .await
+        .unwrap();
+        assert_eq!(editada.descripcion, "Filtro de aire");
+        assert_eq!(editada.importe_centavos, 65_000);
+
+        eliminar_reparacion(&pool, reparacion.id).await.unwrap();
+        assert!(listar_reparaciones(&pool, orden).await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn el_historial_trae_solo_ordenes_entregadas_con_sus_reparaciones() {
+        let pool = pool_interno().await;
+        let (_cliente, vehiculo) = conjunto_de_prueba(&pool).await;
+        let entregada = crear_orden(&pool, vehiculo, 45_000, Some("Frenos"), None, None)
+            .await
+            .unwrap();
+        let abierta = crear_orden(&pool, vehiculo, 46_000, Some("Aceite"), None, None)
+            .await
+            .unwrap();
+        crear_reparacion(
+            &pool,
+            entregada.id,
+            "Pastillas",
+            Some("2026-12-10"),
+            Some(45_000),
+            900_000,
+        )
+        .await
+        .unwrap();
+        crear_reparacion(
+            &pool,
+            entregada.id,
+            "Líquido de frenos",
+            Some("2026-12-10"),
+            Some(45_000),
+            100_000,
+        )
+        .await
+        .unwrap();
+        crear_reparacion(&pool, abierta.id, "Cambio de aceite", None, None, 50_000)
+            .await
+            .unwrap();
+        for estado in ["en_reparacion", "terminado", "entregado"] {
+            cambiar_estado_orden(&pool, entregada.id, estado)
+                .await
+                .unwrap();
+        }
+
+        let historial = historial_vehiculo(&pool, vehiculo).await.unwrap();
+
+        assert_eq!(historial.len(), 1);
+        assert_eq!(historial[0].numero, entregada.numero);
+        assert_eq!(historial[0].total_centavos, 1_000_000);
+        assert_eq!(historial[0].reparaciones.len(), 2);
+        assert!(historial[0].fecha_entrega.is_some());
+    }
+
+    #[tokio::test]
+    async fn el_historial_de_un_vehiculo_sin_entregas_esta_vacio() {
+        let pool = pool_interno().await;
+        let (_cliente, vehiculo) = conjunto_de_prueba(&pool).await;
+        crear_orden(&pool, vehiculo, 45_000, Some("Frenos"), None, None)
+            .await
+            .unwrap();
+
+        let historial = historial_vehiculo(&pool, vehiculo).await.unwrap();
+
+        assert!(historial.is_empty());
+    }
+
+    #[tokio::test]
+    async fn una_reparacion_sin_descripcion_es_rechazada() {
+        let pool = pool_interno().await;
+        let orden = orden_de_prueba(&pool).await;
+
+        let resultado = crear_reparacion(&pool, orden, "   ", None, None, 0).await;
+
+        assert!(resultado.is_err());
+        assert!(resultado.unwrap_err().contains("qué se hizo"));
+    }
+
+    #[tokio::test]
+    async fn un_importe_negativo_es_rechazado() {
+        let pool = pool_interno().await;
+        let orden = orden_de_prueba(&pool).await;
+
+        let resultado = crear_reparacion(&pool, orden, "Algo", None, None, -1).await;
+
+        assert!(resultado.is_err());
+        assert!(resultado.unwrap_err().contains("negativo"));
     }
 }

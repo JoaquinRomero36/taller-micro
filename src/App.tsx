@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { api, mensajeError, type DbInfo } from "./api";
 import Clientes from "./sections/Clientes";
+import Historial from "./sections/Historial";
 import Ordenes from "./sections/Ordenes";
 import Presupuestos from "./sections/Presupuestos";
 import Vehiculos from "./sections/Vehiculos";
@@ -10,6 +11,7 @@ const SECCIONES = [
   { id: "inicio", etiqueta: "Inicio" },
   { id: "ordenes", etiqueta: "Órdenes" },
   { id: "presupuestos", etiqueta: "Presupuestos" },
+  { id: "historial", etiqueta: "Historial" },
   { id: "vehiculos", etiqueta: "Vehículos" },
   { id: "clientes", etiqueta: "Clientes" },
 ] as const;
@@ -43,7 +45,7 @@ function Inicio() {
     <section>
       <header className="encabezado">
         <h1>Inicio</h1>
-        <p>Vehículos, órdenes de trabajo y presupuestos. Todo local, sin internet.</p>
+        <p>Vehículos, órdenes de trabajo, presupuestos e historial. Todo local, sin internet.</p>
       </header>
 
       {error && (
@@ -75,7 +77,7 @@ function Inicio() {
         <li className="hecho">Clientes y vehículos</li>
         <li className="hecho">Órdenes de trabajo</li>
         <li className="hecho">Presupuestos</li>
-        <li>Historial de reparaciones</li>
+        <li className="hecho">Historial de reparaciones</li>
       </ul>
     </section>
   );
@@ -113,6 +115,7 @@ export default function App() {
         {seccion === "inicio" && <Inicio />}
         {seccion === "ordenes" && <Ordenes />}
         {seccion === "presupuestos" && <Presupuestos />}
+        {seccion === "historial" && <Historial />}
         {seccion === "vehiculos" && <Vehiculos />}
         {seccion === "clientes" && <Clientes />}
       </main>

@@ -655,7 +655,7 @@ textarea {
 
 .grid-presupuestos {
   display: grid;
-  grid-template-columns: 340px minmax(0, 1fr);
+  grid-template-columns: 300px minmax(0, 1fr);
   gap: 14px;
   align-items: start;
 }
@@ -677,7 +677,7 @@ textarea {
 
 .tabla-items th {
   text-align: left;
-  padding: 0 8px 6px;
+  padding: 0 6px 6px;
   border-bottom: 1px solid var(--borde-fuerte);
   font-size: 11px;
   font-weight: 600;
@@ -687,7 +687,7 @@ textarea {
 }
 
 .tabla-items td {
-  padding: 8px;
+  padding: 7px 6px;
   border-bottom: 1px solid var(--borde);
   vertical-align: top;
 }
@@ -759,14 +759,87 @@ textarea {
   flex: 0 0 auto;
 }
 
+/* ---------- trabajo realizado e historial ---------- */
+
+.celda-fecha {
+  white-space: nowrap;
+}
+
+.fila-reparacion input[type="date"] {
+  flex: 0 0 150px;
+}
+
+.fila-reparacion input[type="number"] {
+  flex: 0 0 92px;
+  text-align: right;
+}
+
+.resumen-historial {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin: 12px 0 16px;
+}
+
+.resumen-historial > div {
+  flex: 1 1 140px;
+  padding: 10px 12px;
+  border: 1px solid var(--borde);
+  border-radius: 9px;
+  background: var(--panel-2);
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.resumen-etiqueta {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.6px;
+  text-transform: uppercase;
+  color: var(--texto-suave);
+}
+
+.resumen-valor {
+  font-size: 15px;
+}
+
+.historial-orden {
+  padding: 12px 14px;
+  border: 1px solid var(--borde);
+  border-radius: 10px;
+  margin-bottom: 12px;
+}
+
+.historial-cabecera {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+
+.historial-cabecera span {
+  font-size: 13px;
+  color: var(--texto-suave);
+}
+
+/* La ficha del presupuesto necesita ancho para la tabla de ítems y sus botones:
+   en ventanas angostas las dos tarjetas se apilan. */
+@media (max-width: 1100px) {
+  .grid-presupuestos {
+    grid-template-columns: 1fr;
+  }
+}
+
 @media (max-width: 900px) {
   .fila-alta-orden,
   .fila-filtros {
     grid-template-columns: 1fr;
   }
 
-  .grid-2,
-  .grid-presupuestos {
+  .grid-2 {
     grid-template-columns: 1fr;
   }
 
