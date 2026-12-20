@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { api, mensajeError, type Cliente } from "../api";
+import Toast from "../Toast";
 import { useConfirmacion } from "../useConfirmacion";
 
 type Borrador = {
@@ -133,7 +134,7 @@ export default function Clientes() {
           {error}
         </div>
       )}
-      {mensaje && <div className="banner ok">{mensaje}</div>}
+      <Toast mensaje={mensaje} alCerrar={() => setMensaje(null)} />
 
       <div className="grid-2">
         <article className="tarjeta">

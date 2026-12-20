@@ -141,7 +141,8 @@ src/api.ts                  tipos + TODOS los wrappers de `invoke`, un solo luga
 src/estados.ts              etiquetas y transiciones de la orden y del presupuesto,
                             espejo de TRANSICIONES[_PRESUPUESTO] en commands.rs
                             (el backend es la autoridad)
-src/App.tsx                 nav por useState, sin router
+src/App.tsx                 nav por useState, sin router (arranca en Órdenes)
+src/Toast.tsx               aviso animado de acción cumplida (abajo a la derecha)
 src/sections/               Vehiculos, Ordenes, Presupuestos, Historial, Clientes
 ```
 
@@ -166,7 +167,9 @@ compilación.
 - Validaciones en backend devolviendo `Result<_, String>` con el mensaje ya en español
   apto para mostrar.
 - UI: errores en banners y **confirmación en dos clicks** ("Eliminar" → "¿Seguro?"),
-  nunca `window.confirm` ni `alert`.
+  nunca `window.confirm` ni `alert`. Las acciones cumplidas avisan con el `Toast`
+  (`src/Toast.tsx`): entra animado abajo a la derecha y se va solo; no uses banners
+  verdes arriba que empujen el contenido.
 - Borrar una entidad con registros asociados (un vehículo con OTs): el backend la rechaza
   y sugiere desactivar.
 

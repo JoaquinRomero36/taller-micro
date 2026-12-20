@@ -7,6 +7,7 @@ import {
   type PresupuestoItem,
 } from "../api";
 import { centavosAInput, formatearCentavos, parsearImporte } from "../dinero";
+import Toast from "../Toast";
 import {
   ESTADOS_PRESUPUESTO,
   SIGUIENTES_PRESUPUESTO,
@@ -300,7 +301,7 @@ export default function Presupuestos() {
           {error}
         </div>
       )}
-      {mensaje && <div className="banner ok">{mensaje}</div>}
+      <Toast mensaje={mensaje} alCerrar={() => setMensaje(null)} />
 
       {ordenes.length === 0 && (
         <div className="banner aviso">

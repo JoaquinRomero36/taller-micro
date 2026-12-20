@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { api, mensajeError, type Orden, type Reparacion, type Vehiculo } from "../api";
 import { centavosAInput, formatearCentavos, parsearImporte } from "../dinero";
 import { ESTADOS_ORDEN, SIGUIENTES, etiquetaAccion, etiquetaEstado } from "../estados";
+import Toast from "../Toast";
 import { useConfirmacion } from "../useConfirmacion";
 
 type Borrador = {
@@ -368,7 +369,7 @@ export default function Ordenes() {
           {error}
         </div>
       )}
-      {mensaje && <div className="banner ok">{mensaje}</div>}
+      <Toast mensaje={mensaje} alCerrar={() => setMensaje(null)} />
 
       {vehiculos.length === 0 && (
         <div className="banner aviso">

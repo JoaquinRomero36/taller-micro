@@ -570,6 +570,78 @@ textarea {
   color: #b54708;
 }
 
+/* ---------- aviso de acción cumplida (toast) ---------- */
+
+.toast {
+  position: fixed;
+  right: 26px;
+  bottom: 24px;
+  z-index: 50;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: min(420px, calc(100vw - 48px));
+  padding: 11px 10px 11px 14px;
+  background: #ecfdf3;
+  border: 1px solid #abefc6;
+  color: #067647;
+  border-radius: 10px;
+  box-shadow: 0 12px 32px rgb(16 24 40 / 16%);
+  font-size: 14px;
+  animation: toast-entrar 220ms ease-out;
+}
+
+.toast-icono {
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  flex-shrink: 0;
+  border-radius: 50%;
+  background: #067647;
+  color: #fff;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.toast-texto {
+  min-width: 0;
+}
+
+.toast-cerrar {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font-size: 18px;
+  line-height: 1;
+  padding: 0 4px;
+  margin-left: 2px;
+  cursor: pointer;
+  opacity: 0.55;
+}
+
+.toast-cerrar:hover {
+  opacity: 1;
+}
+
+@keyframes toast-entrar {
+  from {
+    opacity: 0;
+    transform: translateY(12px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .toast {
+    animation: none;
+  }
+}
+
 .lista-pendiente li.hecho {
   color: var(--texto);
 }

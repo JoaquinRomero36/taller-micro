@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { api, mensajeError, type Cliente, type Vehiculo } from "../api";
+import Toast from "../Toast";
 import { useConfirmacion } from "../useConfirmacion";
 
 type Borrador = {
@@ -191,7 +192,7 @@ export default function Vehiculos() {
           {error}
         </div>
       )}
-      {mensaje && <div className="banner ok">{mensaje}</div>}
+      <Toast mensaje={mensaje} alCerrar={() => setMensaje(null)} />
 
       {clientes.length === 0 && (
         <div className="banner aviso">
