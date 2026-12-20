@@ -38,7 +38,13 @@ function parsearCantidad(texto: string): number | null {
 const sumar = (items: PresupuestoItem[]) =>
   items.reduce((total, i) => total + i.subtotal_centavos, 0);
 
-export default function Presupuestos() {
+export default function Presupuestos({
+  ordenInicial = null,
+  presupuestoInicial = null,
+}: {
+  ordenInicial?: number | null;
+  presupuestoInicial?: number | null;
+}) {
   const [presupuestos, setPresupuestos] = useState<Presupuesto[]>([]);
   const [ordenes, setOrdenes] = useState<Orden[]>([]);
   const [seleccion, setSeleccion] = useState<number | null>(null);
@@ -73,9 +79,12 @@ export default function Presupuestos() {
           (o) => o.estado !== "entregado" && o.estado !== "cancelado",
         );
         setOrdenes(abiertas);
-        setNuevaOrden((actual) =>
-          actual === 0 && abiertas.length > 0 ? abiertas[0].id : actual,
-        );
+        setNuevaOrden((actual) => {
+          if (ordenInicial && abiertas.some((o) => o.id === ordenInicial)) {
+            return ordenInicial;
+          }
+          return actual === 0 && abiertas.length > 0 ? abiertas[0].id : actual;
+        });
       })
       .catch((e) => {
         if (!cancelado) setError(mensajeError(e));
@@ -100,6 +109,14 @@ export default function Presupuestos() {
       cancelado = true;
     };
   }, [filtro]);
+
+  // Si se llegó desde una orden con "Abrir", seleccionar ese presupuesto.
+  useEffect(() => {
+    if (presupuestoInicial === null) return;
+    if (presupuestos.some((p) => p.id === presupuestoInicial)) {
+      setSeleccion(presupuestoInicial);
+    }
+  }, [presupuestoInicial, presupuestos]);
 
   useEffect(() => {
     conf.limpiar();
@@ -386,13 +403,14 @@ export default function Presupuestos() {
           ) : (
             <>
               <div className="orden-cabecera">
-                <strong>{actual.numero}</strong>
+                <strong>Presupuesto</strong>
                 <span className={`estado estado-${actual.estado}`}>
                   {etiquetaEstadoPresupuesto(actual.estado)}
                 </span>
               </div>
               <p className="orden-datos">
-                {actual.patente} · {actual.vehiculo}
+                De la orden <strong>{actual.numero}</strong> · {actual.patente} ·{" "}
+                {actual.vehiculo}
                 <br />
                 {actual.cliente}
                 <br />
@@ -593,6 +611,11 @@ export default function Presupuestos() {
               </div>
 
               <h2 className="subtitulo-acciones">Estado del presupuesto</h2>
+              {actual.estado === "borrador" && (
+                <p className="nota nota-antes-acciones">
+                  Al enviarlo al cliente, la orden pasa sola a “Presupuestado”.
+                </p>
+              )}
               <div className="acciones">
                 {SIGUIENTES_PRESUPUESTO[actual.estado]?.length === 0 && (
                   <p className="nota">

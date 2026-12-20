@@ -758,6 +758,54 @@ textarea {
   color: var(--texto-suave);
 }
 
+.bloque-presupuesto {
+  margin: 0 0 16px;
+  padding: 10px 12px;
+  border: 1px solid var(--borde);
+  border-radius: 9px;
+  background: var(--panel-2);
+}
+
+.bloque-presupuesto-cabecera {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.bloque-titulo {
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.5px;
+  text-transform: uppercase;
+  color: var(--texto-suave);
+}
+
+.lista-presupuestos-orden {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.lista-presupuestos-orden li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.presupuesto-total {
+  margin-left: auto;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.nota-antes-acciones {
+  margin: 0 0 10px;
+}
+
 .subtitulo-acciones {
   margin-top: 24px;
 }

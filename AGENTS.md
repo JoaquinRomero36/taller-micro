@@ -4,7 +4,7 @@
 
 **Fases 1 a 6 completas.** Andamiaje Tauri, esquema inicial, clientes, vehículos,
 órdenes de trabajo con su ciclo de estados, presupuestos con ítems en centavos, y
-reparaciones con historial por vehículo. 63 tests de Rust pasando. Falta el instalador
+reparaciones con historial por vehículo. 68 tests de Rust pasando. Falta el instalador
 y el README del taller (fase 7).
 
 Lo técnico está verificado contra `../turnero-micro` (app hermana, terminada).
@@ -92,8 +92,16 @@ Decisiones que no son obvias:
   aprobado es un documento que ya salió del taller: se corrige reabriéndolo a borrador,
   no editándolo en silencio. El backend lo rechaza (`exigir_borrador`).
 - No se puede enviar un presupuesto sin ítems, ni presupuestar una OT `entregado` o
-  `cancelado`. Aprobar un presupuesto **no** mueve el estado de la OT: eso lo decide el
+  `cancelado`. **"Presupuestado" está atado al presupuesto real**: no se puede marcar una
+  OT como `presupuestado` sin al menos un presupuesto; enviar un presupuesto
+  (`borrador → enviado`) pasa sola la OT de `ingresado` a `presupuestado` (si ya avanzó
+  más, no la pisa); y borrar el último presupuesto de una OT `presupuestado` la devuelve
+  a `ingresado`. Aprobar un presupuesto **no** mueve el estado de la OT: eso lo decide el
   taller a mano en Órdenes.
+- **La ficha de la OT muestra sus presupuestos** y ofrece "+ Presupuestar" / "Abrir":
+  salta a la sección Presupuestos con la orden (y el presupuesto) ya seleccionados
+  (`App` pasa `ordenInicial` / `presupuestoInicial` a `Presupuestos`). Un presupuesto no
+  se crea "suelto": siempre pertenece a una orden.
 - Una OT `entregado` o `cancelado` es **terminal e inmutable**: si hay que corregir algo,
   se reabre explícitamente (nuevo estado), nunca se edita en silencio un registro histórico.
   El backend rechaza (`actualizar_orden`) cualquier edición de la ficha, y `reparaciones`

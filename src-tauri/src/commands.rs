@@ -845,6 +845,23 @@ pub async fn cambiar_estado_orden(
         ));
     }
 
+    // "Presupuestado" tiene que significar que hay un presupuesto real detrás.
+    if nuevo == "presupuestado" {
+        let presupuestos: i64 =
+            sqlx::query_scalar("SELECT COUNT(*) FROM presupuestos WHERE orden_id = ?")
+                .bind(id)
+                .fetch_one(&mut *tx)
+                .await
+                .map_err(err)?;
+        if presupuestos == 0 {
+            return Err(
+                "Para pasar la orden a \"presupuestado\" primero creá un presupuesto para \
+                 esta orden."
+                    .into(),
+            );
+        }
+    }
+
     sqlx::query("UPDATE ordenes SET estado = ?, actualizado_en = datetime('now') WHERE id = ?")
         .bind(nuevo)
         .bind(id)
@@ -1147,28 +1164,72 @@ pub async fn cambiar_estado_presupuesto(
         }
     }
 
+    // Cambiar el presupuesto y, si se envía, el estado de su orden van juntos.
+    let mut tx = pool.begin().await.map_err(err)?;
+
     sqlx::query(
         "UPDATE presupuestos SET estado = ?, actualizado_en = datetime('now') WHERE id = ?",
     )
     .bind(nuevo)
     .bind(id)
-    .execute(pool)
+    .execute(&mut *tx)
     .await
     .map_err(err)?;
 
+    // Enviar el presupuesto al cliente es el momento en que la orden queda
+    // "presupuestado". No pisa una orden que ya avanzó más allá (por ejemplo,
+    // que ya está en reparación).
+    if nuevo == "enviado" {
+        sqlx::query(
+            "UPDATE ordenes
+                SET estado = 'presupuestado', actualizado_en = datetime('now')
+              WHERE estado = 'ingresado'
+                AND id = (SELECT orden_id FROM presupuestos WHERE id = ?)",
+        )
+        .bind(id)
+        .execute(&mut *tx)
+        .await
+        .map_err(err)?;
+    }
+
+    tx.commit().await.map_err(err)?;
     obtener_presupuesto(pool, id).await
 }
 
 pub async fn eliminar_presupuesto(pool: &SqlitePool, id: i64) -> Result<(), String> {
     exigir_borrador(pool, id, "eliminar").await?;
 
-    // Los ítems se van en cascada (FK con ON DELETE CASCADE).
-    sqlx::query("DELETE FROM presupuestos WHERE id = ?")
+    let mut tx = pool.begin().await.map_err(err)?;
+
+    let orden_id: i64 = sqlx::query_scalar("SELECT orden_id FROM presupuestos WHERE id = ?")
         .bind(id)
-        .execute(pool)
+        .fetch_one(&mut *tx)
         .await
         .map_err(err)?;
 
+    // Los ítems se van en cascada (FK con ON DELETE CASCADE).
+    sqlx::query("DELETE FROM presupuestos WHERE id = ?")
+        .bind(id)
+        .execute(&mut *tx)
+        .await
+        .map_err(err)?;
+
+    // Si era el último presupuesto de una orden marcada "presupuestado",
+    // la orden vuelve a "ingresado": ya no tiene presupuesto que la respalde.
+    sqlx::query(
+        "UPDATE ordenes
+            SET estado = 'ingresado', actualizado_en = datetime('now')
+          WHERE id = ?
+            AND estado = 'presupuestado'
+            AND NOT EXISTS (SELECT 1 FROM presupuestos WHERE orden_id = ?)",
+    )
+    .bind(orden_id)
+    .bind(orden_id)
+    .execute(&mut *tx)
+    .await
+    .map_err(err)?;
+
+    tx.commit().await.map_err(err)?;
     Ok(())
 }
 
@@ -2519,6 +2580,97 @@ mod tests {
 
         assert!(resultado.is_err());
         assert!(resultado.unwrap_err().contains("entregado"));
+    }
+
+    #[tokio::test]
+    async fn no_se_puede_marcar_presupuestado_sin_presupuesto() {
+        let pool = pool_interno().await;
+        let (_cliente, vehiculo) = conjunto_de_prueba(&pool).await;
+        let orden = crear_orden(&pool, vehiculo, 45_000, None, None, None)
+            .await
+            .unwrap();
+
+        let resultado = cambiar_estado_orden(&pool, orden.id, "presupuestado").await;
+
+        assert!(resultado.is_err());
+        assert!(resultado.unwrap_err().contains("presupuesto"));
+    }
+
+    #[tokio::test]
+    async fn con_un_presupuesto_la_orden_se_puede_marcar_presupuestada() {
+        let pool = pool_interno().await;
+        let presupuesto = presupuesto_de_prueba(&pool).await;
+        let orden_id = obtener_presupuesto(&pool, presupuesto)
+            .await
+            .unwrap()
+            .orden_id;
+
+        let orden = cambiar_estado_orden(&pool, orden_id, "presupuestado")
+            .await
+            .unwrap();
+
+        assert_eq!(orden.estado, "presupuestado");
+    }
+
+    #[tokio::test]
+    async fn enviar_el_presupuesto_pasa_la_orden_a_presupuestado() {
+        let pool = pool_interno().await;
+        let presupuesto = presupuesto_de_prueba(&pool).await;
+        let orden_id = obtener_presupuesto(&pool, presupuesto)
+            .await
+            .unwrap()
+            .orden_id;
+        agregar_item(&pool, presupuesto, "repuesto", "Bomba", 1.0, 900_000)
+            .await
+            .unwrap();
+
+        cambiar_estado_presupuesto(&pool, presupuesto, "enviado")
+            .await
+            .unwrap();
+
+        let orden = obtener_orden(&pool, orden_id).await.unwrap();
+        assert_eq!(orden.estado, "presupuestado");
+    }
+
+    #[tokio::test]
+    async fn enviar_el_presupuesto_no_pisa_una_orden_que_ya_avanzo() {
+        let pool = pool_interno().await;
+        let presupuesto = presupuesto_de_prueba(&pool).await;
+        let orden_id = obtener_presupuesto(&pool, presupuesto)
+            .await
+            .unwrap()
+            .orden_id;
+        cambiar_estado_orden(&pool, orden_id, "en_reparacion")
+            .await
+            .unwrap();
+        agregar_item(&pool, presupuesto, "repuesto", "Bomba", 1.0, 900_000)
+            .await
+            .unwrap();
+
+        cambiar_estado_presupuesto(&pool, presupuesto, "enviado")
+            .await
+            .unwrap();
+
+        let orden = obtener_orden(&pool, orden_id).await.unwrap();
+        assert_eq!(orden.estado, "en_reparacion");
+    }
+
+    #[tokio::test]
+    async fn borrar_el_ultimo_presupuesto_devuelve_la_orden_a_ingresado() {
+        let pool = pool_interno().await;
+        let presupuesto = presupuesto_de_prueba(&pool).await;
+        let orden_id = obtener_presupuesto(&pool, presupuesto)
+            .await
+            .unwrap()
+            .orden_id;
+        cambiar_estado_orden(&pool, orden_id, "presupuestado")
+            .await
+            .unwrap();
+
+        eliminar_presupuesto(&pool, presupuesto).await.unwrap();
+
+        let orden = obtener_orden(&pool, orden_id).await.unwrap();
+        assert_eq!(orden.estado, "ingresado");
     }
 
     #[tokio::test]

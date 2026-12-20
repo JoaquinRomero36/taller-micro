@@ -1,7 +1,13 @@
 import { useEffect, useState } from "react";
-import { api, mensajeError, type Orden, type Reparacion, type Vehiculo } from "../api";
+import { api, mensajeError, type Orden, type Presupuesto, type Reparacion, type Vehiculo } from "../api";
 import { centavosAInput, formatearCentavos, parsearImporte } from "../dinero";
-import { ESTADOS_ORDEN, SIGUIENTES, etiquetaAccion, etiquetaEstado } from "../estados";
+import {
+  ESTADOS_ORDEN,
+  SIGUIENTES,
+  etiquetaAccion,
+  etiquetaEstado,
+  etiquetaEstadoPresupuesto,
+} from "../estados";
 import Toast from "../Toast";
 import { useConfirmacion } from "../useConfirmacion";
 
@@ -43,7 +49,12 @@ const repVacio = (km: number): RepForm => ({
 const estaCerrada = (estado: string) =>
   estado === "entregado" || estado === "cancelado";
 
-export default function Ordenes() {
+type Props = {
+  /** Salta a Presupuestos con esta orden preseleccionada (y el presupuesto, si se indicó). */
+  onPresupuestar: (ordenId: number, presupuestoId: number | null) => void;
+};
+
+export default function Ordenes({ onPresupuestar }: Props) {
   const [ordenes, setOrdenes] = useState<Orden[]>([]);
   const [vehiculos, setVehiculos] = useState<Vehiculo[]>([]);
   const [seleccion, setSeleccion] = useState<number | null>(null);
@@ -57,6 +68,7 @@ export default function Ordenes() {
 
   // trabajo realizado sobre la orden elegida
   const [reparaciones, setReparaciones] = useState<Reparacion[]>([]);
+  const [presupuestosOrden, setPresupuestosOrden] = useState<Presupuesto[]>([]);
   const [repForm, setRepForm] = useState<RepForm>(repVacio(0));
   const [editandoRep, setEditandoRep] = useState<number | null>(null);
 
@@ -120,6 +132,7 @@ export default function Ordenes() {
     if (seleccion === null) {
       setBorrador(null);
       setReparaciones([]);
+      setPresupuestosOrden([]);
       return;
     }
     const o = ordenes.find((x) => x.id === seleccion);
@@ -131,6 +144,16 @@ export default function Ordenes() {
       .reparacionListar(seleccion)
       .then((rs) => {
         if (!cancelado) setReparaciones(rs);
+      })
+      .catch((e) => {
+        if (!cancelado) setError(mensajeError(e));
+      });
+    api
+      .presupuestoListar(null)
+      .then((ps) => {
+        if (!cancelado) {
+          setPresupuestosOrden(ps.filter((p) => p.orden_id === seleccion));
+        }
       })
       .catch((e) => {
         if (!cancelado) setError(mensajeError(e));
@@ -493,6 +516,48 @@ export default function Ordenes() {
                 </p>
               )}
 
+              <div className="bloque-presupuesto">
+                <div className="bloque-presupuesto-cabecera">
+                  <span className="bloque-titulo">Presupuesto</span>
+                  {!esCerrada && (
+                    <button
+                      className="btn btn-mini"
+                      type="button"
+                      onClick={() => onPresupuestar(actual.id, null)}
+                    >
+                      + Presupuestar
+                    </button>
+                  )}
+                </div>
+                {presupuestosOrden.length === 0 ? (
+                  <p className="nota">
+                    {actual.presupuestos > 0
+                      ? "Cargando presupuestos…"
+                      : "Esta orden todavía no tiene presupuesto."}
+                  </p>
+                ) : (
+                  <ul className="lista-presupuestos-orden">
+                    {presupuestosOrden.map((p) => (
+                      <li key={p.id}>
+                        <span className={`estado estado-${p.estado}`}>
+                          {etiquetaEstadoPresupuesto(p.estado)}
+                        </span>
+                        <span className="presupuesto-total">
+                          {formatearCentavos(p.total_centavos)}
+                        </span>
+                        <button
+                          className="btn btn-mini"
+                          type="button"
+                          onClick={() => onPresupuestar(p.orden_id, p.id)}
+                        >
+                          Abrir
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+
               <div className="campo-fila">
                 <div className="campo">
                   <label htmlFor="orden-km">Km de ingreso</label>
@@ -607,17 +672,27 @@ export default function Ordenes() {
                 {SIGUIENTES[actual.estado]?.length === 0 && (
                   <p className="nota">La orden está entregada: el historial es final.</p>
                 )}
-                {(SIGUIENTES[actual.estado] ?? []).map((destino) => (
-                  <button
-                    key={destino}
-                    className={
-                      destino === "cancelado" ? "btn btn-peligro" : "btn btn-secundario"
-                    }
-                    onClick={() => void cambiarEstado(destino)}
-                  >
-                    {etiquetaAccion(destino)}
-                  </button>
-                ))}
+                {(SIGUIENTES[actual.estado] ?? []).map((destino) => {
+                  const faltaPresupuesto =
+                    destino === "presupuestado" && actual.presupuestos === 0;
+                  return (
+                    <button
+                      key={destino}
+                      className={
+                        destino === "cancelado" ? "btn btn-peligro" : "btn btn-secundario"
+                      }
+                      disabled={faltaPresupuesto}
+                      title={
+                        faltaPresupuesto
+                          ? "Primero creá un presupuesto para esta orden"
+                          : undefined
+                      }
+                      onClick={() => void cambiarEstado(destino)}
+                    >
+                      {etiquetaAccion(destino)}
+                    </button>
+                  );
+                })}
               </div>
 
               <h2 className="subtitulo-acciones">Trabajo realizado</h2>

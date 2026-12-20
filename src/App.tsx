@@ -18,6 +18,17 @@ type SeccionId = (typeof SECCIONES)[number]["id"];
 
 export default function App() {
   const [seccion, setSeccion] = useState<SeccionId>("ordenes");
+  // Cuando se salta desde una orden: qué orden preseleccionar y, si aplica,
+  // qué presupuesto abrir en la sección Presupuestos.
+  const [destinoPresupuesto, setDestinoPresupuesto] = useState<{
+    ordenId: number;
+    presupuestoId: number | null;
+  } | null>(null);
+
+  const irAPresupuestos = (ordenId: number, presupuestoId: number | null) => {
+    setDestinoPresupuesto({ ordenId, presupuestoId });
+    setSeccion("presupuestos");
+  };
 
   return (
     <div className="app">
@@ -36,7 +47,10 @@ export default function App() {
               key={s.id}
               type="button"
               className={s.id === seccion ? "nav-item activo" : "nav-item"}
-              onClick={() => setSeccion(s.id)}
+              onClick={() => {
+                setDestinoPresupuesto(null);
+                setSeccion(s.id);
+              }}
             >
               {s.etiqueta}
             </button>
@@ -45,8 +59,13 @@ export default function App() {
       </aside>
 
       <main className="contenido">
-        {seccion === "ordenes" && <Ordenes />}
-        {seccion === "presupuestos" && <Presupuestos />}
+        {seccion === "ordenes" && <Ordenes onPresupuestar={irAPresupuestos} />}
+        {seccion === "presupuestos" && (
+          <Presupuestos
+            ordenInicial={destinoPresupuesto?.ordenId ?? null}
+            presupuestoInicial={destinoPresupuesto?.presupuestoId ?? null}
+          />
+        )}
         {seccion === "historial" && <Historial />}
         {seccion === "vehiculos" && <Vehiculos />}
         {seccion === "clientes" && <Clientes />}

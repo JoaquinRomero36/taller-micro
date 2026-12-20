@@ -48,7 +48,7 @@ export function etiquetaAccion(destino: string): string {
     case "ingresado":
       return "Reactivar";
     case "presupuestado":
-      return "Presupuestado";
+      return "Marcar presupuestado";
     case "esperando_repuesto":
       return "Esperando repuesto";
     default:
