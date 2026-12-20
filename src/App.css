@@ -442,6 +442,88 @@ textarea {
   color: var(--texto-suave);
 }
 
+/* Lista de órdenes: las que están en el taller arriba y destacadas. */
+.grupo-lista {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 12px;
+  background: var(--panel-2);
+  border-bottom: 1px solid var(--borde);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.6px;
+  text-transform: uppercase;
+  color: var(--texto-suave);
+}
+
+.grupo-cerradas {
+  border-top: 1px solid var(--borde-fuerte);
+}
+
+.grupo-cuenta {
+  font-size: 11px;
+  padding: 0 7px;
+  border-radius: 999px;
+  background: var(--panel);
+  border: 1px solid var(--borde);
+}
+
+.item-orden:not(.item-cerrada) {
+  box-shadow: inset 3px 0 0 var(--acento-suave);
+}
+
+.item-orden.activo {
+  box-shadow: inset 3px 0 0 var(--acento);
+}
+
+.item-cerrada {
+  background: #fafbfc;
+}
+
+.item-cerrada:hover {
+  background: var(--panel-2);
+}
+
+.item-cerrada .numero-orden,
+.item-cerrada .item-cliente {
+  color: var(--texto-suave);
+}
+
+.item-fecha {
+  margin-left: auto;
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--texto-suave);
+}
+
+.item-detalle-orden {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+
+.patente.patente-lista {
+  font-size: 11.5px;
+  padding: 0 6px;
+}
+
+.item-vehiculo {
+  color: var(--texto-suave);
+}
+
+.item-falla {
+  font-size: 12.5px;
+  color: var(--texto-suave);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .patente {
   font-family: Consolas, "Cascadia Mono", monospace;
   font-size: 13px;

@@ -38,6 +38,10 @@ const repVacio = (km: number): RepForm => ({
   importe: "",
 });
 
+/** Entregada o cancelada: la orden ya es historial, no trabajo en curso. */
+const estaCerrada = (estado: string) =>
+  estado === "entregado" || estado === "cancelado";
+
 export default function Ordenes() {
   const [ordenes, setOrdenes] = useState<Orden[]>([]);
   const [vehiculos, setVehiculos] = useState<Vehiculo[]>([]);
@@ -305,7 +309,7 @@ export default function Ordenes() {
 
   const actual = ordenes.find((o) => o.id === seleccion);
   const esIngresada = actual?.estado === "ingresado";
-  const esCerrada = actual?.estado === "entregado" || actual?.estado === "cancelado";
+  const esCerrada = actual !== undefined && estaCerrada(actual.estado);
   const cerradaComo = actual?.estado === "entregado" ? "entregada" : "cancelada";
   const totalReparaciones = reparaciones.reduce((t, r) => t + r.importe_centavos, 0);
   const sePuedeBorrar =
@@ -313,6 +317,44 @@ export default function Ordenes() {
     (actual.estado === "ingresado" || actual.estado === "cancelado") &&
     actual.presupuestos === 0 &&
     actual.reparaciones === 0;
+
+  // Las que están en el taller van arriba y destacadas; las cerradas, aparte.
+  const enCurso = ordenes.filter((o) => !estaCerrada(o.estado));
+  const cerradas = ordenes.filter((o) => estaCerrada(o.estado));
+
+  const renderOrden = (o: Orden) => {
+    const cerrada = estaCerrada(o.estado);
+    return (
+      <li
+        key={o.id}
+        className={[
+          "item",
+          "item-orden",
+          o.id === seleccion ? "activo" : "",
+          cerrada ? "item-cerrada" : "",
+        ]
+          .filter(Boolean)
+          .join(" ")}
+        onClick={() => setSeleccion(o.id)}
+      >
+        <span className="item-nombre">
+          <span className="numero-orden">{o.numero}</span>
+          <span className={`estado estado-${o.estado}`}>
+            {etiquetaEstado(o.estado)}
+          </span>
+          <span className="item-fecha">{o.fecha_ingreso}</span>
+        </span>
+        <span className="item-detalle item-detalle-orden">
+          <span className="patente patente-lista">{o.patente}</span>
+          <span className="item-cliente">{o.cliente}</span>
+          <span className="item-vehiculo">· {o.vehiculo}</span>
+        </span>
+        {o.falla_reportada && (
+          <span className="item-falla">{o.falla_reportada}</span>
+        )}
+      </li>
+    );
+  };
 
   return (
     <section className="seccion">
@@ -392,7 +434,7 @@ export default function Ordenes() {
             </select>
           </div>
 
-          <ul className="lista">
+          <ul className="lista lista-ordenes">
             {ordenes.length === 0 && (
               <li className="vacio">
                 {busqueda || filtro
@@ -400,23 +442,20 @@ export default function Ordenes() {
                   : "Sin órdenes todavía."}
               </li>
             )}
-            {ordenes.map((o) => (
-              <li
-                key={o.id}
-                className={o.id === seleccion ? "item activo" : "item"}
-                onClick={() => setSeleccion(o.id)}
-              >
-                <span className="item-nombre">
-                  <span className="numero-orden">{o.numero}</span>
-                  <span className={`estado estado-${o.estado}`}>
-                    {etiquetaEstado(o.estado)}
-                  </span>
-                </span>
-                <span className="item-detalle">
-                  {o.patente} · {o.cliente} · {o.fecha_ingreso}
-                </span>
+            {!filtro && enCurso.length > 0 && (
+              <li className="grupo-lista">
+                <span>En curso</span>
+                <span className="grupo-cuenta">{enCurso.length}</span>
               </li>
-            ))}
+            )}
+            {(filtro ? ordenes : enCurso).map(renderOrden)}
+            {!filtro && cerradas.length > 0 && (
+              <li className="grupo-lista grupo-cerradas">
+                <span>Cerradas</span>
+                <span className="grupo-cuenta">{cerradas.length}</span>
+              </li>
+            )}
+            {!filtro && cerradas.map(renderOrden)}
           </ul>
         </article>
 
