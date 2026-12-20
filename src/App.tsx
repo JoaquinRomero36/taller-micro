@@ -59,16 +59,18 @@ export default function App() {
       </header>
 
       <main className="contenido">
-        {seccion === "ordenes" && <Ordenes onPresupuestar={irAPresupuestos} />}
-        {seccion === "presupuestos" && (
-          <Presupuestos
-            ordenInicial={destinoPresupuesto?.ordenId ?? null}
-            presupuestoInicial={destinoPresupuesto?.presupuestoId ?? null}
-          />
-        )}
-        {seccion === "historial" && <Historial />}
-        {seccion === "vehiculos" && <Vehiculos />}
-        {seccion === "clientes" && <Clientes />}
+        <div className="vista-animada" key={seccion}>
+          {seccion === "ordenes" && <Ordenes onPresupuestar={irAPresupuestos} />}
+          {seccion === "presupuestos" && (
+            <Presupuestos
+              ordenInicial={destinoPresupuesto?.ordenId ?? null}
+              presupuestoInicial={destinoPresupuesto?.presupuestoId ?? null}
+            />
+          )}
+          {seccion === "historial" && <Historial />}
+          {seccion === "vehiculos" && <Vehiculos />}
+          {seccion === "clientes" && <Clientes />}
+        </div>
       </main>
     </div>
   );
