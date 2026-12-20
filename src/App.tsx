@@ -32,7 +32,7 @@ export default function App() {
 
   return (
     <div className="app">
-      <aside className="barra">
+      <header className="barra-superior">
         <div className="marca">
           <span className="marca-icono">T</span>
           <div>
@@ -56,7 +56,7 @@ export default function App() {
             </button>
           ))}
         </nav>
-      </aside>
+      </header>
 
       <main className="contenido">
         {seccion === "ordenes" && <Ordenes onPresupuestar={irAPresupuestos} />}
