@@ -4,7 +4,7 @@
 
 **Fases 1 a 6 completas.** Andamiaje Tauri, esquema inicial, clientes, vehículos,
 órdenes de trabajo con su ciclo de estados, presupuestos con ítems en centavos, y
-reparaciones con historial por vehículo. 56 tests de Rust pasando. Falta el instalador
+reparaciones con historial por vehículo. 63 tests de Rust pasando. Falta el instalador
 y el README del taller (fase 7).
 
 Lo técnico está verificado contra `../turnero-micro` (app hermana, terminada).
@@ -70,8 +70,16 @@ Decisiones que no son obvias:
   no se guarda. Un total denormalizado se desincroniza en la primera edición de un ítem.
 - **`vehiculos.patente` va normalizada** (mayúsculas, sin espacios ni guiones) y es
   UNIQUE. Es el identificador real con el que el taller busca; el `id` no le dice nada.
+  Debe tener entre 5 y 8 caracteres alfanuméricos (formatos viejos y nuevos).
 - **`numero` de OT es un correlativo legible** con formato `OT-2026-0001`, calculado en
   backend por año. No uses el `id` autoincremental en la UI.
+- **Un cliente con órdenes en el historial no se puede eliminar** (`eliminar_cliente`
+  chequea vehículos y también `ordenes.cliente_id`, aunque el vehículo ya se haya
+  transferido). Se conserva para no perder el historial.
+- **Kilometraje**: no negativo y con tope de cordura de `MAX_KM` (10.000.000 km), para
+  que un dedazo no rompa totales. Aplica a vehículo, OT y reparación.
+- **`err()` traduce los errores de la base**: UNIQUE, FOREIGN KEY, CHECK y NOT NULL
+  salen en castellano; nunca muestres el mensaje crudo de SQLite en la UI.
 
 ## Estados (TEXT + CHECK en el esquema)
 
@@ -88,6 +96,9 @@ Decisiones que no son obvias:
   taller a mano en Órdenes.
 - Una OT `entregado` o `cancelado` es **terminal e inmutable**: si hay que corregir algo,
   se reabre explícitamente (nuevo estado), nunca se edita en silencio un registro histórico.
+  El backend rechaza (`actualizar_orden`) cualquier edición de la ficha, y `reparaciones`
+  queda congelado (`exigir_orden_abierta`); la UI deshabilita los campos y el botón
+  Guardar. `km_ingreso` solo se corrige en `ingresado` (en el resto es histórico).
 - Al pasar a `entregado`, actualizar `vehiculos.km_actual` con `ordenes.km_ingreso`.
 - Transiciones validadas en backend (una tabla de transiciones permitidas, no `if`s
   sueltos), no solo escondiendo botones en la UI.

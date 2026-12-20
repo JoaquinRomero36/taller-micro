@@ -214,7 +214,7 @@ export default function Vehiculos() {
           >
             <input
               placeholder="Patente *"
-              maxLength={10}
+              maxLength={8}
               value={nuevaPatente}
               onChange={(e) => setNuevaPatente(e.currentTarget.value)}
             />
@@ -315,7 +315,7 @@ export default function Vehiculos() {
                   <label htmlFor="vehiculo-patente">Patente</label>
                   <input
                     id="vehiculo-patente"
-                    maxLength={10}
+                    maxLength={8}
                     value={borrador.patente}
                     onChange={(e) =>
                       setBorrador({ ...borrador, patente: e.currentTarget.value })

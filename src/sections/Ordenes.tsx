@@ -446,6 +446,13 @@ export default function Ordenes() {
                 )}
               </p>
 
+              {esCerrada && (
+                <p className="nota">
+                  La orden está {cerradaComo}: la ficha queda como historial y no se
+                  edita. Si hay algo nuevo, abrí una orden.
+                </p>
+              )}
+
               <div className="campo-fila">
                 <div className="campo">
                   <label htmlFor="orden-km">Km de ingreso</label>
@@ -470,6 +477,7 @@ export default function Ordenes() {
                   <input
                     id="orden-estimada"
                     type="date"
+                    disabled={esCerrada}
                     value={borrador.fechaEstimada}
                     onChange={(e) =>
                       setBorrador({ ...borrador, fechaEstimada: e.currentTarget.value })
@@ -484,6 +492,7 @@ export default function Ordenes() {
                   id="orden-falla"
                   rows={2}
                   maxLength={2000}
+                  disabled={esCerrada}
                   value={borrador.fallaReportada}
                   onChange={(e) =>
                     setBorrador({ ...borrador, fallaReportada: e.currentTarget.value })
@@ -497,6 +506,7 @@ export default function Ordenes() {
                   id="orden-diagnostico"
                   rows={3}
                   maxLength={2000}
+                  disabled={esCerrada}
                   value={borrador.diagnostico}
                   onChange={(e) =>
                     setBorrador({ ...borrador, diagnostico: e.currentTarget.value })
@@ -510,6 +520,7 @@ export default function Ordenes() {
                   id="orden-notas"
                   rows={2}
                   maxLength={2000}
+                  disabled={esCerrada}
                   value={borrador.notas}
                   onChange={(e) =>
                     setBorrador({ ...borrador, notas: e.currentTarget.value })
@@ -518,7 +529,16 @@ export default function Ordenes() {
               </div>
 
               <div className="acciones">
-                <button className="btn btn-primario" onClick={() => void guardar()}>
+                <button
+                  className="btn btn-primario"
+                  disabled={esCerrada}
+                  title={
+                    esCerrada
+                      ? "La orden está cerrada: la ficha no se edita"
+                      : undefined
+                  }
+                  onClick={() => void guardar()}
+                >
                   Guardar
                 </button>
                 <button

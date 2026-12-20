@@ -9,13 +9,15 @@ const MAX_NOMBRE: usize = 120;
 const MAX_TELEFONO: usize = 40;
 const MAX_EMAIL: usize = 254;
 const MAX_NOTAS_CLIENTE: usize = 1000;
-const MAX_PATENTE: usize = 10;
 const MAX_MARCA: usize = 40;
 const MAX_MODELO: usize = 60;
 const MAX_COLOR: usize = 30;
 const MAX_NOTAS_VEHICULO: usize = 1000;
 const ANIO_MIN: i64 = 1900;
 const ANIO_MAX: i64 = 2100;
+/// Tope de cordura: ningún vehículo de taller real llega a 10 millones de km.
+/// Evita que un dedazo (km pegados de otro lado) rompa los totales.
+const MAX_KM: i64 = 10_000_000;
 
 /// Cliente con el conteo de sus vehículos (para decidir bajas).
 const CLIENTE_SQL: &str = "
@@ -39,6 +41,10 @@ fn err(e: sqlx::Error) -> String {
                 "Ya existe un registro con esos datos.".into()
             } else if msg.contains("FOREIGN KEY") {
                 "No se puede completar: el registro tiene datos relacionados.".into()
+            } else if msg.contains("CHECK constraint failed") {
+                "Alguno de los datos no es válido. Revisá los campos e intentá de nuevo.".into()
+            } else if msg.contains("NOT NULL constraint failed") {
+                "Faltó completar un dato obligatorio.".into()
             } else {
                 format!("Error en la base de datos: {msg}")
             }
@@ -123,11 +129,6 @@ fn normalizar_patente(patente: &str) -> Result<String, String> {
     if !limpia.chars().all(|c| c.is_ascii_alphanumeric()) {
         return Err("La patente solo puede tener letras y números.".into());
     }
-    if limpia.chars().count() > MAX_PATENTE {
-        return Err(format!(
-            "La patente no puede superar los {MAX_PATENTE} caracteres."
-        ));
-    }
     // Formatos reales: viejo ABC123 (6) y nuevo AB123CD (7).
     if !(5..=8).contains(&limpia.chars().count()) {
         return Err("La patente debe tener entre 5 y 8 caracteres.".into());
@@ -147,6 +148,9 @@ fn validar_anio(anio: Option<i64>) -> Result<(), String> {
 fn validar_km(km: i64) -> Result<(), String> {
     if km < 0 {
         return Err("El kilometraje no puede ser negativo.".into());
+    }
+    if km > MAX_KM {
+        return Err(format!("El kilometraje no puede superar los {MAX_KM} km."));
     }
     Ok(())
 }
@@ -273,6 +277,21 @@ pub async fn eliminar_cliente(pool: &SqlitePool, id: i64) -> Result<(), String> 
         return Err(format!(
             "No se puede eliminar: el cliente tiene {vehiculos} vehículo(s) registrado(s). \
              Borrá o transferí los vehículos primero."
+        ));
+    }
+
+    // Puede no tener vehículos y aun así figurar como dueño en órdenes viejas
+    // (el vehículo se transfirió a otro cliente). Esas órdenes son historial.
+    let ordenes: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM ordenes WHERE cliente_id = ?")
+        .bind(id)
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(err)?;
+
+    if ordenes > 0 {
+        return Err(format!(
+            "No se puede eliminar: el cliente tiene {ordenes} orden(es) de trabajo en el \
+             historial. Conservalo para no perder esos registros."
         ));
     }
 
@@ -724,8 +743,9 @@ pub async fn crear_orden(
     obtener_orden(pool, res.last_insert_rowid()).await
 }
 
-/// Edita la ficha de la orden. `km_ingreso` solo se puede corregir mientras esté
-/// en `ingresado`: después pasa a ser un dato histórico.
+/// Edita la ficha de la orden. Solo mientras la orden está abierta: una orden
+/// `entregado` o `cancelado` es terminal y su ficha no se toca. `km_ingreso` además
+/// solo se corrige en `ingresado`: después pasa a ser un dato histórico.
 pub async fn actualizar_orden(
     pool: &SqlitePool,
     id: i64,
@@ -735,13 +755,6 @@ pub async fn actualizar_orden(
     fecha_estimada: Option<&str>,
     km_ingreso: Option<i64>,
 ) -> Result<Orden, String> {
-    validar_largo_opcional(falla_reportada, "La falla reportada", MAX_TEXTO_ORDEN)?;
-    validar_largo_opcional(diagnostico, "El diagnóstico", MAX_TEXTO_ORDEN)?;
-    validar_largo_opcional(notas, "Las notas", MAX_TEXTO_ORDEN)?;
-    if let Some(f) = fecha_estimada.map(str::trim).filter(|s| !s.is_empty()) {
-        validar_fecha(f)?;
-    }
-
     let (estado, vehiculo_id): (String, i64) =
         sqlx::query_as("SELECT estado, vehiculo_id FROM ordenes WHERE id = ?")
             .bind(id)
@@ -749,6 +762,20 @@ pub async fn actualizar_orden(
             .await
             .map_err(err)?
             .ok_or_else(|| "Orden de trabajo no encontrada.".to_string())?;
+
+    if matches!(estado.as_str(), "entregado" | "cancelado") {
+        return Err(format!(
+            "No se puede editar una orden en estado \"{estado}\": la orden está cerrada. \
+             Abrí una orden nueva si necesitás corregir algo."
+        ));
+    }
+
+    validar_largo_opcional(falla_reportada, "La falla reportada", MAX_TEXTO_ORDEN)?;
+    validar_largo_opcional(diagnostico, "El diagnóstico", MAX_TEXTO_ORDEN)?;
+    validar_largo_opcional(notas, "Las notas", MAX_TEXTO_ORDEN)?;
+    if let Some(f) = fecha_estimada.map(str::trim).filter(|s| !s.is_empty()) {
+        validar_fecha(f)?;
+    }
 
     if let Some(km) = km_ingreso {
         validar_km(km)?;
@@ -1934,6 +1961,41 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn no_se_puede_eliminar_un_cliente_que_quedo_en_el_historial() {
+        let pool = pool_interno().await;
+        let viejo = cliente_de_prueba(&pool).await;
+        let vehiculo = vehiculo_de_prueba(&pool, viejo).await;
+        crear_orden(&pool, vehiculo, 45_000, None, None, None)
+            .await
+            .unwrap();
+
+        // El vehículo pasa a otro dueño, pero la orden vieja sigue facturada al anterior.
+        let nuevo = crear_cliente(&pool, "Bruno Gómez", None, None, None)
+            .await
+            .unwrap()
+            .id;
+        actualizar_vehiculo(
+            &pool,
+            vehiculo,
+            nuevo,
+            "AB123CD",
+            "Fiat",
+            "Cronos",
+            Some(2019),
+            Some("Gris"),
+            45_000,
+            None,
+        )
+        .await
+        .unwrap();
+
+        let resultado = eliminar_cliente(&pool, viejo).await;
+
+        assert!(resultado.is_err());
+        assert!(resultado.unwrap_err().contains("historial"));
+    }
+
+    #[tokio::test]
     async fn la_patente_se_guarda_normalizada() {
         let pool = pool_interno().await;
         let cliente = cliente_de_prueba(&pool).await;
@@ -1972,6 +2034,51 @@ mod tests {
 
         assert!(resultado.is_err());
         assert!(resultado.unwrap_err().contains("entre 5 y 8"));
+    }
+
+    #[tokio::test]
+    async fn una_patente_de_nueve_caracteres_avisa_el_rango_correcto() {
+        let pool = pool_interno().await;
+        let cliente = cliente_de_prueba(&pool).await;
+
+        let resultado = crear_vehiculo(
+            &pool,
+            cliente,
+            "AB123CDEF",
+            "Fiat",
+            "Cronos",
+            None,
+            None,
+            0,
+            None,
+        )
+        .await;
+
+        let mensaje = resultado.unwrap_err();
+        assert!(mensaje.contains("entre 5 y 8"), "{mensaje}");
+        assert!(!mensaje.contains("10 caracteres"), "{mensaje}");
+    }
+
+    #[tokio::test]
+    async fn el_kilometraje_tiene_un_tope_de_cordura() {
+        let pool = pool_interno().await;
+        let cliente = cliente_de_prueba(&pool).await;
+
+        let resultado = crear_vehiculo(
+            &pool,
+            cliente,
+            "AB123CD",
+            "Fiat",
+            "Cronos",
+            None,
+            None,
+            MAX_KM + 1,
+            None,
+        )
+        .await;
+
+        assert!(resultado.is_err());
+        assert!(resultado.unwrap_err().contains("superar"));
     }
 
     #[tokio::test]
@@ -2172,6 +2279,90 @@ mod tests {
         let resultado = cambiar_estado_orden(&pool, orden.id, "en_reparacion").await;
 
         assert!(resultado.is_err());
+    }
+
+    #[tokio::test]
+    async fn la_ficha_de_una_orden_abierta_se_puede_editar() {
+        let pool = pool_interno().await;
+        let (_cliente, vehiculo) = conjunto_de_prueba(&pool).await;
+        let orden = crear_orden(&pool, vehiculo, 45_000, None, None, None)
+            .await
+            .unwrap();
+
+        let editada = actualizar_orden(
+            &pool,
+            orden.id,
+            Some("Falla de frenos"),
+            Some("Pastillas gastadas"),
+            Some("Cliente avisado"),
+            Some("2026-01-15"),
+            Some(46_000),
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(editada.falla_reportada.as_deref(), Some("Falla de frenos"));
+        assert_eq!(editada.diagnostico.as_deref(), Some("Pastillas gastadas"));
+        assert_eq!(editada.notas.as_deref(), Some("Cliente avisado"));
+        assert_eq!(editada.km_ingreso, 46_000);
+    }
+
+    #[tokio::test]
+    async fn la_ficha_de_una_orden_entregada_no_se_puede_editar() {
+        let pool = pool_interno().await;
+        let (_cliente, vehiculo) = conjunto_de_prueba(&pool).await;
+        let orden = crear_orden(&pool, vehiculo, 45_000, Some("Service"), None, None)
+            .await
+            .unwrap();
+        for estado in ["en_reparacion", "terminado", "entregado"] {
+            cambiar_estado_orden(&pool, orden.id, estado).await.unwrap();
+        }
+
+        let resultado =
+            actualizar_orden(&pool, orden.id, Some("Otra falla"), None, None, None, None).await;
+
+        assert!(resultado.is_err());
+        assert!(resultado.unwrap_err().contains("cerrada"));
+        let sin_cambios = obtener_orden(&pool, orden.id).await.unwrap();
+        assert_eq!(sin_cambios.falla_reportada.as_deref(), Some("Service"));
+    }
+
+    #[tokio::test]
+    async fn la_ficha_de_una_orden_cancelada_no_se_puede_editar() {
+        let pool = pool_interno().await;
+        let (_cliente, vehiculo) = conjunto_de_prueba(&pool).await;
+        let orden = crear_orden(&pool, vehiculo, 45_000, Some("Service"), None, None)
+            .await
+            .unwrap();
+        cambiar_estado_orden(&pool, orden.id, "cancelado")
+            .await
+            .unwrap();
+
+        let resultado =
+            actualizar_orden(&pool, orden.id, Some("Otra falla"), None, None, None, None).await;
+
+        assert!(resultado.is_err());
+        assert!(resultado.unwrap_err().contains("cerrada"));
+    }
+
+    #[tokio::test]
+    async fn un_dato_que_viola_una_regla_de_la_base_se_avisa_en_castellano() {
+        let pool = pool_interno().await;
+        let (cliente, vehiculo) = conjunto_de_prueba(&pool).await;
+
+        let resultado = sqlx::query(
+            "INSERT INTO ordenes (numero, vehiculo_id, cliente_id, estado, km_ingreso)
+             VALUES ('OT-X', ?, ?, 'inventado', 0)",
+        )
+        .bind(vehiculo)
+        .bind(cliente)
+        .execute(&pool)
+        .await
+        .map_err(err);
+
+        let mensaje = resultado.unwrap_err();
+        assert!(mensaje.contains("Revisá los campos"), "{mensaje}");
+        assert!(!mensaje.contains("CHECK"), "{mensaje}");
     }
 
     #[tokio::test]
