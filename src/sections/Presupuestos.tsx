@@ -47,6 +47,10 @@ export default function Presupuestos({
 }) {
   const [presupuestos, setPresupuestos] = useState<Presupuesto[]>([]);
   const [ordenes, setOrdenes] = useState<Orden[]>([]);
+  // Arrancan en true para no mostrar "Todavía no hay órdenes abiertas" / "Sin
+  // presupuestos todavía" mientras dura la primera consulta.
+  const [cargandoPresupuestos, setCargandoPresupuestos] = useState(true);
+  const [cargandoOrdenes, setCargandoOrdenes] = useState(true);
   const [seleccion, setSeleccion] = useState<number | null>(null);
   const [ficha, setFicha] = useState<Ficha | null>(null);
   const [items, setItems] = useState<PresupuestoItem[]>([]);
@@ -88,6 +92,9 @@ export default function Presupuestos({
       })
       .catch((e) => {
         if (!cancelado) setError(mensajeError(e));
+      })
+      .finally(() => {
+        if (!cancelado) setCargandoOrdenes(false);
       });
     return () => {
       cancelado = true;
@@ -104,6 +111,9 @@ export default function Presupuestos({
       })
       .catch((e) => {
         if (!cancelado) setError(mensajeError(e));
+      })
+      .finally(() => {
+        if (!cancelado) setCargandoPresupuestos(false);
       });
     return () => {
       cancelado = true;
@@ -320,7 +330,7 @@ export default function Presupuestos({
       )}
       <Toast mensaje={mensaje} alCerrar={() => setMensaje(null)} />
 
-      {ordenes.length === 0 && (
+      {!cargandoOrdenes && ordenes.length === 0 && (
         <div className="banner aviso">
           Todavía no hay órdenes abiertas. Abrí una en <strong>Órdenes</strong> para poder
           presupuestarla.
@@ -371,7 +381,7 @@ export default function Presupuestos({
           </select>
 
           <ul className="lista">
-            {presupuestos.length === 0 && (
+            {!cargandoPresupuestos && presupuestos.length === 0 && (
               <li className="vacio">
                 {filtro ? "Ningún presupuesto con ese estado." : "Sin presupuestos todavía."}
               </li>

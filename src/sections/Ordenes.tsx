@@ -57,6 +57,10 @@ type Props = {
 export default function Ordenes({ onPresupuestar }: Props) {
   const [ordenes, setOrdenes] = useState<Orden[]>([]);
   const [vehiculos, setVehiculos] = useState<Vehiculo[]>([]);
+  // Arrancan en true para no mostrar "Sin órdenes todavía" / "Todavía no hay
+  // vehículos" mientras dura la primera consulta.
+  const [cargandoOrdenes, setCargandoOrdenes] = useState(true);
+  const [cargandoVehiculos, setCargandoVehiculos] = useState(true);
   const [seleccion, setSeleccion] = useState<number | null>(null);
   const [borrador, setBorrador] = useState<Borrador | null>(null);
   const [busqueda, setBusqueda] = useState("");
@@ -94,6 +98,9 @@ export default function Ordenes({ onPresupuestar }: Props) {
       })
       .catch((e) => {
         if (!cancelado) setError(mensajeError(e));
+      })
+      .finally(() => {
+        if (!cancelado) setCargandoVehiculos(false);
       });
     return () => {
       cancelado = true;
@@ -117,6 +124,9 @@ export default function Ordenes({ onPresupuestar }: Props) {
         })
         .catch((e) => {
           if (!cancelado) setError(mensajeError(e));
+        })
+        .finally(() => {
+          if (!cancelado) setCargandoOrdenes(false);
         });
     }, 200);
     return () => {
@@ -394,7 +404,7 @@ export default function Ordenes({ onPresupuestar }: Props) {
       )}
       <Toast mensaje={mensaje} alCerrar={() => setMensaje(null)} />
 
-      {vehiculos.length === 0 && (
+      {!cargandoVehiculos && vehiculos.length === 0 && (
         <div className="banner aviso">
           Todavía no hay vehículos. Cargá uno en <strong>Vehículos</strong> para poder
           abrir una orden.
@@ -459,7 +469,7 @@ export default function Ordenes({ onPresupuestar }: Props) {
           </div>
 
           <ul className="lista lista-ordenes">
-            {ordenes.length === 0 && (
+            {!cargandoOrdenes && ordenes.length === 0 && (
               <li className="vacio">
                 {busqueda || filtro
                   ? "Ninguna orden coincide con el filtro."

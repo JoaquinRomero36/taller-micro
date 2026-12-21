@@ -23,6 +23,8 @@ function porNombre(a: Cliente, b: Cliente): number {
 
 export default function Clientes() {
   const [clientes, setClientes] = useState<Cliente[]>([]);
+  // Arranca en true para no mostrar "Sin clientes todavía" mientras carga.
+  const [cargando, setCargando] = useState(true);
   const [seleccion, setSeleccion] = useState<number | null>(null);
   const [borrador, setBorrador] = useState<Borrador | null>(null);
   const [busqueda, setBusqueda] = useState("");
@@ -50,6 +52,9 @@ export default function Clientes() {
         })
         .catch((e) => {
           if (!cancelado) setError(mensajeError(e));
+        })
+        .finally(() => {
+          if (!cancelado) setCargando(false);
         });
     }, 200);
     return () => {
@@ -173,7 +178,7 @@ export default function Clientes() {
           />
 
           <ul className="lista">
-            {clientes.length === 0 && (
+            {!cargando && clientes.length === 0 && (
               <li className="vacio">
                 {busqueda
                   ? "Ningún cliente coincide con la búsqueda."

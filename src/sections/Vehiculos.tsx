@@ -44,6 +44,10 @@ function porPatente(a: Vehiculo, b: Vehiculo): number {
 export default function Vehiculos() {
   const [vehiculos, setVehiculos] = useState<Vehiculo[]>([]);
   const [clientes, setClientes] = useState<Cliente[]>([]);
+  // Arrancan en true para no mostrar "Sin vehículos todavía" / "Todavía no hay
+  // clientes" mientras dura la primera consulta.
+  const [cargandoVehiculos, setCargandoVehiculos] = useState(true);
+  const [cargandoClientes, setCargandoClientes] = useState(true);
   const [seleccion, setSeleccion] = useState<number | null>(null);
   const [borrador, setBorrador] = useState<Borrador | null>(null);
   const [busqueda, setBusqueda] = useState("");
@@ -74,6 +78,9 @@ export default function Vehiculos() {
       })
       .catch((e) => {
         if (!cancelado) setError(mensajeError(e));
+      })
+      .finally(() => {
+        if (!cancelado) setCargandoClientes(false);
       });
     return () => {
       cancelado = true;
@@ -91,6 +98,9 @@ export default function Vehiculos() {
         })
         .catch((e) => {
           if (!cancelado) setError(mensajeError(e));
+        })
+        .finally(() => {
+          if (!cancelado) setCargandoVehiculos(false);
         });
     }, 200);
     return () => {
@@ -194,7 +204,7 @@ export default function Vehiculos() {
       )}
       <Toast mensaje={mensaje} alCerrar={() => setMensaje(null)} />
 
-      {clientes.length === 0 && (
+      {!cargandoClientes && clientes.length === 0 && (
         <div className="banner aviso">
           Todavía no hay clientes. Cargá uno en <strong>Clientes</strong> para poder
           registrar vehículos.
@@ -254,7 +264,7 @@ export default function Vehiculos() {
           />
 
           <ul className="lista">
-            {vehiculos.length === 0 && (
+            {!cargandoVehiculos && vehiculos.length === 0 && (
               <li className="vacio">
                 {busqueda
                   ? "Ningún vehículo coincide con la búsqueda."

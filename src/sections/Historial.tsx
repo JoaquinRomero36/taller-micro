@@ -8,6 +8,8 @@ import { formatearCentavos } from "../dinero";
  */
 export default function Historial() {
   const [vehiculos, setVehiculos] = useState<Vehiculo[]>([]);
+  // Arranca en true para no mostrar "Todavía no hay vehículos" mientras carga.
+  const [cargandoVehiculos, setCargandoVehiculos] = useState(true);
   const [busqueda, setBusqueda] = useState("");
   // Se guarda el vehículo entero para que el detalle no dependa del filtro.
   const [elegido, setElegido] = useState<Vehiculo | null>(null);
@@ -26,6 +28,9 @@ export default function Historial() {
         })
         .catch((e) => {
           if (!cancelado) setError(mensajeError(e));
+        })
+        .finally(() => {
+          if (!cancelado) setCargandoVehiculos(false);
         });
     }, 200);
     return () => {
@@ -73,7 +78,7 @@ export default function Historial() {
         </div>
       )}
 
-      {vehiculos.length === 0 && !busqueda && (
+      {!cargandoVehiculos && vehiculos.length === 0 && !busqueda && (
         <div className="banner aviso">
           Todavía no hay vehículos. Cargá uno en <strong>Vehículos</strong> para empezar.
         </div>
@@ -91,7 +96,7 @@ export default function Historial() {
           />
 
           <ul className="lista">
-            {vehiculos.length === 0 && (
+            {!cargandoVehiculos && vehiculos.length === 0 && (
               <li className="vacio">
                 {busqueda ? "Ningún vehículo coincide." : "Sin vehículos todavía."}
               </li>
