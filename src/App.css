@@ -115,24 +115,40 @@ body {
 .contenido {
   flex: 1;
   overflow-y: auto;
+  overflow-x: hidden;
   padding: 28px 32px 40px;
 }
 
-/* Al cambiar de pestaña, la vista entra con un desvanecido suave (1 s).
-   Sin fill-mode "forwards": al terminar no queda un transform colgando que
-   cambiaría el posicionamiento de elementos fixed (como el toast). */
-.vista-animada {
-  animation: vista-entrar 1s ease-out;
+/* Al cambiar de pestaña, la vista entra deslizándose desde el lado hacia el
+   que se navega. Sin fill-mode "forwards": al terminar no queda un transform
+   colgando que cambiaría el posicionamiento de elementos fixed (como el toast). */
+.vista-animada.vista-derecha {
+  animation: vista-entrar-derecha 320ms ease-out;
 }
 
-@keyframes vista-entrar {
+.vista-animada.vista-izquierda {
+  animation: vista-entrar-izquierda 320ms ease-out;
+}
+
+@keyframes vista-entrar-derecha {
   from {
     opacity: 0;
-    transform: translateY(10px);
+    transform: translateX(32px);
   }
   to {
     opacity: 1;
-    transform: translateY(0);
+    transform: translateX(0);
+  }
+}
+
+@keyframes vista-entrar-izquierda {
+  from {
+    opacity: 0;
+    transform: translateX(-32px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
   }
 }
 
